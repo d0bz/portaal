@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>∞ Mandala Kaleidoscope — Kinect Edition</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@200;400;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --ui-bg:     rgba(5, 5, 15, 0.72);
+      --ui-border: rgba(180, 120, 255, 0.18);
+      --accent:    #b47cff;
+      --accent2:   #ff6fcf;
+      --text:      rgba(255,255,255,0.92);
+      --text-dim:  rgba(255,255,255,0.4);
+      --radius:    14px;
+      --blur:      blur(24px);
+    }
+
+    html, body { width:100%; height:100%; overflow:hidden; background:#000; font-family:'Outfit',sans-serif; }
+
+    #glcanvas { position:fixed; inset:0; width:100vw; height:100vh; display:block; cursor:none; }
+
+    /* skeleton overlay canvas */
+    #skeleton-canvas {
+      position: fixed;
+      right: 24px;
+      bottom: 180px;
+      width: 160px;
+      height: 240px;
+      border: 1px solid var(--ui-border);
+      border-radius: 12px;
+      background: rgba(5,5,15,0.5);
+      backdrop-filter: blur(12px);
+      z-index: 200;
+      transition: opacity 0.4s;
+    }
+    #skeleton-canvas.hidden { opacity: 0; pointer-events: none; }
+
+    /* custom cursor */
+    #cursor     { position:fixed; width:18px; height:18px; border:2px solid var(--accent); border-radius:50%; pointer-events:none; z-index:9999; transform:translate(-50%,-50%); mix-blend-mode:screen; }
+    #cursor-dot { position:fixed; width:5px;  height:5px;  background:var(--accent2); border-radius:50%; pointer-events:none; z-index:9999; transform:translate(-50%,-50%); }
+
+    /* HUD */
+    #hud { position:fixed; bottom:28px; left:50%; transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; align-items:center; gap:14px; transition:opacity 0.6s ease; }
+    #hud.hidden { opacity:0; pointer-events:none; }
+
+    .panel { background:var(--ui-bg); border:1px solid var(--ui-border); border-radius:var(--radius); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); padding:14px 20px; display:flex; align-items:center; gap:18px; }
+
+    .mode-btn { position:relative; background:transparent; border:1px solid rgba(180,120,255,0.3); border-radius:10px; color:var(--text-dim); font-family:'Outfit',sans-serif; font-size:12px; font-weight:400; letter-spacing:0.06em; padding:7px 16px; cursor:pointer; transition:all 0.25s ease; overflow:hidden; }
+    .mode-btn::before { content:''; position:absolute; inset:0; background:linear-gradient(135deg,rgba(180,124,255,0.15),rgba(255,111,207,0.1)); opacity:0; transition:opacity 0.25s; }
+    .mode-btn:hover::before,.mode-btn.active::before { opacity:1; }
+    .mode-btn.active { border-color:var(--accent); color:var(--text); box-shadow:0 0 18px rgba(180,124,255,0.35); }
+    .mode-btn:hover  { color:var(--text); border-color:rgba(180,120,255,0.6); }
+
+    .slider-group { display:flex; flex-direction:column; gap:6px; min-width:120px; }
+    .slider-label { font-size:10px; letter-spacing:0.1em; color:var(--text-dim); text-transform:uppercase; }
+    input[type=range] { -webkit-appearance:none; width:100%; height:3px; background:linear-gradient(90deg,var(--accent),var(--accent2)); border-radius:2px; outline:none; cursor:pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 0 8px var(--accent); cursor:pointer; transition:transform 0.15s; }
+    input[type=range]::-webkit-slider-thumb:hover { transform:scale(1.3); }
+
+    .divider { width:1px; height:36px; background:var(--ui-border); flex-shrink:0; }
+
+    .icon-btn { background:transparent; border:1px solid var(--ui-border); border-radius:9px; width:36px; height:36px; display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text-dim); font-size:16px; transition:all 0.22s ease; }
+    .icon-btn:hover  { border-color:var(--accent); color:var(--text); box-shadow:0 0 12px rgba(180,124,255,0.3); }
+    .icon-btn.active { border-color:var(--accent); color:var(--accent); box-shadow:0 0 14px rgba(180,124,255,0.4); }
+
+    #title-badge { position:fixed; top:24px; left:50%; transform:translateX(-50%); background:var(--ui-bg); border:1px solid var(--ui-border); border-radius:100px; backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); padding:8px 22px; font-size:13px; font-weight:200; letter-spacing:0.25em; color:var(--text-dim); text-transform:uppercase; z-index:100; transition:opacity 0.6s; white-space:nowrap; animation:pulse-glow 4s ease-in-out infinite; }
+    #title-badge span { color:var(--accent); font-weight:600; }
+
+    #fps { position:fixed; top:24px; right:24px; font-size:11px; color:var(--text-dim); letter-spacing:0.08em; z-index:100; }
+
+    /* Kinect status badge */
+    #kinect-status {
+      position: fixed;
+      top: 24px;
+      left: 24px;
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      border-radius: 100px;
+      backdrop-filter: var(--blur);
+      -webkit-backdrop-filter: var(--blur);
+      padding: 7px 16px;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transition: border-color 0.4s, box-shadow 0.4s;
+    }
+    #kinect-status .dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: #444;
+      transition: background 0.4s, box-shadow 0.4s;
+    }
+    #kinect-status.connected   { border-color: rgba(120,255,180,0.4); }
+    #kinect-status.connected   .dot { background:#4fffb0; box-shadow:0 0 8px #4fffb0; }
+    #kinect-status.tracked     { border-color: rgba(180,120,255,0.6); box-shadow:0 0 18px rgba(180,120,255,0.2); }
+    #kinect-status.tracked     .dot { background:var(--accent); box-shadow:0 0 10px var(--accent); }
+    #kinect-status.disconnected{ border-color: rgba(255,80,80,0.3); }
+    #kinect-status.disconnected .dot { background:#ff4f4f; box-shadow:0 0 6px #ff4f4f; }
+    #kinect-label { color: var(--text-dim); }
+
+    /* gesture flash overlay */
+    #gesture-flash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 50;
+      opacity: 0;
+      transition: opacity 0.15s ease-out;
+      background: radial-gradient(circle at 50% 50%, rgba(180,124,255,0.18) 0%, transparent 70%);
+    }
+    #gesture-flash.flash { opacity: 1; }
+
+    /* gesture label */
+    #gesture-label {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 18px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--accent);
+      text-shadow: 0 0 30px var(--accent);
+      z-index: 200;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    #gesture-label.show { opacity: 1; }
+
+    #hide-hint { font-size:10px; color:var(--text-dim); letter-spacing:0.12em; text-transform:uppercase; opacity:0.6; }
+
+    @keyframes pulse-glow {
+      0%,100% { box-shadow:0 0 0px rgba(180,124,255,0); }
+      50%      { box-shadow:0 0 22px rgba(180,124,255,0.25); }
+    }
+    @keyframes spin-ring {
+      from { transform: translate(-50%,-50%) rotate(0deg); }
+      to   { transform: translate(-50%,-50%) rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="glcanvas"></canvas>
+<canvas id="skeleton-canvas" width="160" height="240"></canvas>
+<div id="cursor"></div>
+<div id="cursor-dot"></div>
+<div id="fps">-- FPS</div>
+<div id="gesture-flash"></div>
+<div id="gesture-label"></div>
+
+<div id="title-badge">∞ &nbsp;<span>Mandala</span>&nbsp; Kaleidoscope</div>
+
+<div id="kinect-status" class="disconnected">
+  <div class="dot"></div>
+  <span id="kinect-label">Kinect offline</span>
+</div>
+
+<div id="hud">
+  <div class="panel" id="mode-panel">
+    <button class="mode-btn active" data-mode="0">Lotus</button>
+    <button class="mode-btn" data-mode="1">Crystal</button>
+    <button class="mode-btn" data-mode="2">Vortex</button>
+    <button class="mode-btn" data-mode="3">Fractal</button>
+    <button class="mode-btn" data-mode="4">Cosmic</button>
+    <div class="divider"></div>
+    <button class="icon-btn" id="btn-fullscreen" title="Fullscreen (F)">⛶</button>
+    <button class="icon-btn active" id="btn-hud" title="Hide UI (H)">◉</button>
+  </div>
+
+  <div class="panel" id="ctrl-panel">
+    <div class="slider-group">
+      <div class="slider-label">Speed</div>
+      <input type="range" id="sl-speed" min="0.05" max="3.0" step="0.01" value="1.0" />
+    </div>
+    <div class="divider"></div>
+    <div class="slider-group">
+      <div class="slider-label">Symmetry</div>
+      <input type="range" id="sl-sym" min="3" max="24" step="1" value="8" />
+    </div>
+    <div class="divider"></div>
+    <div class="slider-group">
+      <div class="slider-label">Zoom</div>
+      <input type="range" id="sl-zoom" min="0.3" max="3.0" step="0.01" value="1.0" />
+    </div>
+    <div class="divider"></div>
+    <div class="slider-group">
+      <div class="slider-label">Hue Shift</div>
+      <input type="range" id="sl-hue" min="0" max="1.0" step="0.001" value="0.0" />
+    </div>
+  </div>
+
+  <div id="hide-hint">H — toggle UI &nbsp;·&nbsp; F — fullscreen &nbsp;·&nbsp; Kinect: ws://localhost:8765</div>
+</div>
+
+<!-- VERTEX SHADER -->
+<script id="vs" type="x-shader/x-vertex">
+attribute vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+</script>
+
+<!-- FRAGMENT SHADER -->
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+
+uniform vec2  u_res;
+uniform float u_time;
+uniform float u_speed;
+uniform float u_sym;
+uniform float u_zoom;
+uniform float u_hue;
+uniform int   u_mode;
+uniform vec2  u_mouse;
+
+const float PI  = 3.14159265358979;
+const float TAU = 6.28318530717958;
+
+vec3 pal(float t, vec3 a, vec3 b, vec3 c, vec3 d) {
+  return a + b * cos(TAU * (c * t + d));
+}
+vec2 rot2(vec2 p, float a) {
+  float s = sin(a), c = cos(a);
+  return vec2(c*p.x - s*p.y, s*p.x + c*p.y);
+}
+vec2 kaleido(vec2 uv, float n) {
+  float angle = TAU / n;
+  float a = atan(uv.y, uv.x);
+  float r = length(uv);
+  a = mod(a, angle);
+  a = abs(a - angle * 0.5);
+  return vec2(cos(a), sin(a)) * r;
+}
+float hash(vec2 p) {
+  p = fract(p * vec2(443.897, 441.423));
+  p += dot(p, p + 19.19);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p);
+  f = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+             mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+}
+float fbm(vec2 p) {
+  float v=0.0,a=0.5;
+  for(int i=0;i<6;i++){v+=a*noise(p);p*=2.1;a*=0.5;}
+  return v;
+}
+
+vec3 modeLotus(vec2 uv, float t) {
+  uv = kaleido(uv, u_sym);
+  vec3 col = vec3(0.0);
+  for(float i=0.0;i<5.0;i++) {
+    uv = fract(uv*1.6)-0.5;
+    float d = length(uv)*exp(-length(uv));
+    vec3 c = pal(length(uv)+i*0.35+t*0.18+u_hue,
+      vec3(0.55,0.48,0.58),vec3(0.52,0.50,0.52),vec3(1.0,1.0,0.9),vec3(0.00,0.25,0.58));
+    d=sin(d*9.0+t)/9.0; d=abs(d); d=pow(0.012/max(d,1e-5),1.25);
+    col+=c*d;
+  }
+  return col;
+}
+vec3 modeCrystal(vec2 uv, float t) {
+  uv=kaleido(uv,u_sym); uv=rot2(uv,t*0.07);
+  vec3 col=vec3(0.0);
+  for(float i=0.0;i<6.0;i++) {
+    uv=abs(uv)-0.5; uv=rot2(uv,t*0.04+i*0.5);
+    float d=length(uv);
+    vec3 c=pal(d*0.8+i*0.22+t*0.12+u_hue,
+      vec3(0.3,0.6,0.9),vec3(0.4,0.3,0.5),vec3(0.8,1.0,0.6),vec3(0.10,0.40,0.80));
+    d=sin(d*12.0-t*1.5)/12.0; d=abs(d); d=pow(0.008/max(d,1e-5),1.3);
+    col+=c*d;
+  }
+  return col;
+}
+vec3 modeVortex(vec2 uv, float t) {
+  float r=length(uv); float a=atan(uv.y,uv.x);
+  float seg=TAU/u_sym; a=mod(a+t*0.15,seg)*u_sym;
+  uv=vec2(cos(a),sin(a))*r;
+  vec3 col=vec3(0.0);
+  for(float i=0.0;i<5.0;i++) {
+    float rr=length(uv); float aa=atan(uv.y,uv.x);
+    aa+=sin(rr*4.0-t+i)*0.7;
+    uv=vec2(cos(aa),sin(aa))*rr; uv=fract(uv*1.5)-0.5;
+    float d=length(uv);
+    vec3 c=pal(d+i*0.3+t*0.16+u_hue+r,
+      vec3(0.8,0.3,0.6),vec3(0.5,0.5,0.5),vec3(0.9,0.7,1.0),vec3(0.25,0.55,0.80));
+    d=sin(d*10.0+t)/10.0; d=abs(d); d=pow(0.009/max(d,1e-5),1.2);
+    col+=c*d;
+  }
+  return col;
+}
+vec3 modeFractal(vec2 uv, float t) {
+  uv=kaleido(uv,u_sym);
+  vec2 z=uv*2.0; float iter=0.0;
+  for(float i=0.0;i<64.0;i++){
+    z=vec2(z.x*z.x-z.y*z.y,2.0*z.x*z.y);
+    z+=uv+vec2(sin(t*0.11)*0.5,cos(t*0.07)*0.5);
+    if(length(z)>4.0){iter=i;break;}
+  }
+  float n=(iter-log2(log2(dot(z,z)+1.0)+1.0))/64.0;
+  vec3 col=pal(n*1.8+t*0.08+u_hue,
+    vec3(0.45,0.5,0.55),vec3(0.55,0.45,0.5),vec3(1.0,0.9,0.8),vec3(0.00,0.10,0.20));
+  col+=col*(sin(n*TAU*6.0+t)*0.5+0.5)*0.6;
+  return col*smoothstep(0.0,0.05,n);
+}
+vec3 modeCosmic(vec2 uv, float t) {
+  uv=kaleido(uv,u_sym); uv=rot2(uv,t*0.04);
+  float f=fbm(uv*2.0+t*0.1);
+  vec2 wuv=uv+vec2(f*0.7,f*0.7);
+  float f2=fbm(wuv*1.8-t*0.08);
+  vec3 c1=pal(f2*1.5+t*0.07+u_hue,vec3(0.5,0.5,0.5),vec3(0.5,0.5,0.5),vec3(1.0,0.7,0.4),vec3(0.0,0.15,0.30));
+  vec3 c2=pal(f*0.9+t*0.05+u_hue+0.5,vec3(0.4,0.3,0.6),vec3(0.6,0.4,0.4),vec3(0.6,0.8,1.0),vec3(0.5,0.30,0.70));
+  vec3 col=mix(c1,c2,f2);
+  float rings=pow(sin(length(uv)*18.0-t*2.0)*0.5+0.5,4.0)*0.5;
+  col+=rings*vec3(1.0,0.8,1.0);
+  return col;
+}
+
+void main() {
+  float t=u_time*u_speed;
+
+  /* screen-space UV (before zoom) — used for the circle mask */
+  vec2 screenUV=(gl_FragCoord.xy*2.0-u_res)/u_res.y;
+
+  /* zoomed UV passed to shaders */
+  vec2 uv=screenUV*u_zoom;
+
+  vec3 col;
+  if      (u_mode==0) col=modeLotus(uv,t);
+  else if (u_mode==1) col=modeCrystal(uv,t);
+  else if (u_mode==2) col=modeVortex(uv,t);
+  else if (u_mode==3) col=modeFractal(uv,t);
+  else                col=modeCosmic(uv,t);
+
+  col=col/(1.0+col);
+  col=pow(max(col,0.0),vec3(0.4545));
+
+  /* ── circular mask: diameter = full canvas height ──
+     radius 1.0 in normalised space = exactly half of u_res.y pixels.
+     smoothstep over ~1.5 px gives a clean anti-aliased edge.        */
+  float dist = length(screenUV);
+  float edge = 1.5 / u_res.y * 2.0;          /* ~1.5 px in normalised units */
+  float mask = 1.0 - smoothstep(1.0-edge, 1.0, dist);
+  col *= mask;
+
+  gl_FragColor=vec4(col,1.0);
+}
+</script>
+
+<script>
+/* ═══════════════════════════════════════════════
+   WebGL Setup
+═══════════════════════════════════════════════ */
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl', { antialias:false, powerPreference:'high-performance' });
+if (!gl) { document.body.innerHTML='<h2 style="color:#fff;padding:40px">WebGL not supported</h2>'; }
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s);
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER,   document.getElementById('vs').text));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, document.getElementById('fs').text));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, 'a_pos');
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+const U = {
+  res:   gl.getUniformLocation(prog,'u_res'),
+  time:  gl.getUniformLocation(prog,'u_time'),
+  speed: gl.getUniformLocation(prog,'u_speed'),
+  sym:   gl.getUniformLocation(prog,'u_sym'),
+  zoom:  gl.getUniformLocation(prog,'u_zoom'),
+  hue:   gl.getUniformLocation(prog,'u_hue'),
+  mode:  gl.getUniformLocation(prog,'u_mode'),
+  mouse: gl.getUniformLocation(prog,'u_mouse'),
+};
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width  = Math.round(window.innerWidth  * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+document.addEventListener('fullscreenchange', resize);
+resize();
+
+/* ═══════════════════════════════════════════════
+   State
+═══════════════════════════════════════════════ */
+const MODES = ['Lotus','Crystal','Vortex','Fractal','Cosmic'];
+const state = {
+  mode:  0,
+  speed: 1.0,
+  sym:   8,
+  zoom:  1.0,
+  hue:   0.0,
+  mouse: [0, 0],
+  // kinect-driven
+  kinectSpeed: null,
+  // zoom oscillation while both hands raised
+  zoomPulse:    null,   // { startTime, min, max, period }
+  // speed oscillation while left hand raised
+  speedOscillate: null, // { startTime, min, max, period }
+};
+
+// Smooth the kinect values toward targets each frame
+const LERP = 0.06;
+let currentKinectSpeed = 1.0;
+let currentZoom        = 1.0;  // always tracks actual rendered zoom smoothly
+
+/* ═══════════════════════════════════════════════
+   Manual controls
+═══════════════════════════════════════════════ */
+const slSpeed = document.getElementById('sl-speed');
+const slSym   = document.getElementById('sl-sym');
+const slZoom  = document.getElementById('sl-zoom');
+const slHue   = document.getElementById('sl-hue');
+
+function setMode(m) {
+  state.mode = ((m % MODES.length) + MODES.length) % MODES.length;
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector(`.mode-btn[data-mode="${state.mode}"]`).classList.add('active');
+}
+
+document.querySelectorAll('.mode-btn').forEach(btn =>
+  btn.addEventListener('click', () => { state.kinectSpeed=null; setMode(parseInt(btn.dataset.mode)); }));
+slSpeed.addEventListener('input', e => { state.kinectSpeed = null; state.speed = parseFloat(e.target.value); });
+slSym.addEventListener('input',   e => state.sym  = parseInt(e.target.value));
+slZoom.addEventListener('input',  e => { state.kinectZoom = null; state.zoom = parseFloat(e.target.value); });
+slHue.addEventListener('input',   e => state.hue  = parseFloat(e.target.value));
+
+/* fullscreen */
+function toggleFS() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+  else document.exitFullscreen();
+}
+document.getElementById('btn-fullscreen').addEventListener('click', toggleFS);
+document.addEventListener('fullscreenchange', () =>
+  document.getElementById('btn-fullscreen').classList.toggle('active', !!document.fullscreenElement));
+
+/* hide hud */
+const hud = document.getElementById('hud');
+const badge = document.getElementById('title-badge');
+let hudVisible = true;
+function toggleHud() {
+  hudVisible = !hudVisible;
+  hud.classList.toggle('hidden', !hudVisible);
+  badge.style.opacity = hudVisible ? '1' : '0';
+  document.getElementById('btn-hud').classList.toggle('active', hudVisible);
+}
+document.getElementById('btn-hud').addEventListener('click', toggleHud);
+document.addEventListener('keydown', e => {
+  if (e.key === 'h' || e.key === 'H') toggleHud();
+  if (e.key === 'f' || e.key === 'F') toggleFS();
+});
+
+/* cursor */
+const cursor    = document.getElementById('cursor');
+const cursorDot = document.getElementById('cursor-dot');
+document.addEventListener('mousemove', e => {
+  state.mouse = [(e.clientX/window.innerWidth*2-1), -(e.clientY/window.innerHeight*2-1)];
+  cursor.style.left    = e.clientX+'px'; cursor.style.top     = e.clientY+'px';
+  cursorDot.style.left = e.clientX+'px'; cursorDot.style.top  = e.clientY+'px';
+});
+
+/* ═══════════════════════════════════════════════
+   Gesture feedback UI helpers
+═══════════════════════════════════════════════ */
+const flashEl   = document.getElementById('gesture-flash');
+const labelEl   = document.getElementById('gesture-label');
+let labelTimer  = null;
+
+function showGestureLabel(text, color='#b47cff') {
+  labelEl.textContent = text;
+  labelEl.style.color = color;
+  labelEl.style.textShadow = `0 0 30px ${color}`;
+  labelEl.classList.add('show');
+  flashEl.classList.add('flash');
+  clearTimeout(labelTimer);
+  labelTimer = setTimeout(() => {
+    labelEl.classList.remove('show');
+    flashEl.classList.remove('flash');
+  }, 1200);
+}
+
+/* ═══════════════════════════════════════════════
+   Skeleton canvas overlay
+═══════════════════════════════════════════════ */
+const skelCanvas = document.getElementById('skeleton-canvas');
+const skelCtx    = skelCanvas.getContext('2d');
+const SW = 160, SH = 240;
+
+const BONES = [
+  ['HEAD','NECK'],['NECK','LEFT_SHOULDER'],['NECK','RIGHT_SHOULDER'],
+  ['LEFT_SHOULDER','LEFT_ELBOW'],['LEFT_ELBOW','LEFT_HAND'],
+  ['RIGHT_SHOULDER','RIGHT_ELBOW'],['RIGHT_ELBOW','RIGHT_HAND'],
+  ['LEFT_SHOULDER','TORSO'],['RIGHT_SHOULDER','TORSO'],
+  ['TORSO','LEFT_HIP'],['TORSO','RIGHT_HIP'],
+  ['LEFT_HIP','LEFT_KNEE'],['LEFT_KNEE','LEFT_FOOT'],
+  ['RIGHT_HIP','RIGHT_KNEE'],['RIGHT_KNEE','RIGHT_FOOT'],
+];
+const HIGHLIGHT_JOINTS = new Set(['LEFT_HAND','RIGHT_HAND','HEAD']);
+
+let lastJoints = null;
+
+function worldToSkel(j) {
+  // j.x: -0.6..0.6  → 0..SW,  j.y: 0..2.0 → SH..0 (flip)
+  const x = (j.x / 1.2 + 0.5) * SW;
+  const y = SH - (j.y / 2.2) * SH;
+  return [x, y];
+}
+
+function drawSkeleton(joints, gesture) {
+  skelCtx.clearRect(0, 0, SW, SH);
+
+  if (!joints) {
+    skelCtx.fillStyle = 'rgba(255,255,255,0.07)';
+    skelCtx.font = '10px Outfit';
+    skelCtx.textAlign = 'center';
+    skelCtx.fillText('No user detected', SW/2, SH/2);
+    return;
+  }
+
+  // bones
+  BONES.forEach(([a, b]) => {
+    if (!joints[a] || !joints[b]) return;
+    const [x1,y1] = worldToSkel(joints[a]);
+    const [x2,y2] = worldToSkel(joints[b]);
+    skelCtx.beginPath();
+    skelCtx.moveTo(x1, y1);
+    skelCtx.lineTo(x2, y2);
+    skelCtx.strokeStyle = 'rgba(180,124,255,0.5)';
+    skelCtx.lineWidth = 1.5;
+    skelCtx.stroke();
+  });
+
+  // joints
+  Object.entries(joints).forEach(([name, j]) => {
+    const [x, y] = worldToSkel(j);
+    const isHand = name === 'LEFT_HAND' || name === 'RIGHT_HAND';
+    const isRaised = (name === 'RIGHT_HAND' && gesture?.right_raised) ||
+                     (name === 'LEFT_HAND'  && gesture?.left_raised)  ||
+                     (isHand && gesture?.both_raised);
+
+    const r = isHand ? 5 : 3;
+    skelCtx.beginPath();
+    skelCtx.arc(x, y, r, 0, Math.PI*2);
+    skelCtx.fillStyle = isRaised ? '#ff6fcf' :
+                        name === 'HEAD' ? '#b47cff' : 'rgba(255,255,255,0.7)';
+    if (isRaised) {
+      skelCtx.shadowColor = '#ff6fcf';
+      skelCtx.shadowBlur  = 8;
+    } else {
+      skelCtx.shadowBlur  = 0;
+    }
+    skelCtx.fill();
+    skelCtx.shadowBlur = 0;
+  });
+}
+
+/* ═══════════════════════════════════════════════
+   Kinect / WebSocket
+═══════════════════════════════════════════════ */
+const kinectStatus = document.getElementById('kinect-status');
+const kinectLabel  = document.getElementById('kinect-label');
+const WS_URL = 'ws://localhost:8765';
+
+let ws = null;
+let lastGesture = null;
+let reconnectTimer = null;
+
+function setKinectStatus(s, text) {
+  kinectStatus.className = s;
+  kinectLabel.textContent = text;
+}
+
+function handleGestureMessage(g) {
+  lastGesture = g;
+  lastJoints  = g.joints || null;
+
+  if (!g.tracked) {
+    setKinectStatus('connected', 'Kinect — no user');
+    skelCanvas.classList.remove('hidden');
+    return;
+  }
+
+  setKinectStatus('tracked', 'Kinect — tracking ✦');
+
+  /* ── RIGHT HAND: cycle mode ── */
+  if (g.mode_change) {
+    setMode(state.mode + 1);
+    showGestureLabel(`✦ ${MODES[state.mode]}`, '#b47cff');
+  }
+
+  /* ── LEFT HAND: continuous speed oscillation ── */
+  if (g.left_raised && !g.both_raised) {
+    // Start oscillation once when hand first raises
+    if (!state.speedOscillate) {
+      state.speedOscillate = {
+        startTime: performance.now() / 1000,
+        min:       0.08,   // near-stop
+        max:       3.0,    // full speed
+        period:    2.0,    // seconds per full fast→slow cycle
+      };
+      showGestureLabel('↑ Speed Wave', '#ff6fcf');
+    }
+  } else {
+    // Hand lowered — stop oscillation, freeze speed at current value
+    if (state.speedOscillate) {
+      state.speed = parseFloat(slSpeed.value);
+      state.speedOscillate = null;
+    }
+  }
+
+  /* ── BOTH HANDS: zoom oscillation ── */
+  if (g.both_raised) {
+    // Start oscillation the moment both hands raise (only once per raise)
+    if (!state.zoomPulse) {
+      state.zoomPulse = {
+        startTime: performance.now() / 1000,
+        baseZoom:  state.zoom,   // remember where we started
+        min:       0.4,
+        max:       2.6,
+        period:    2.2,          // seconds per full in-out cycle
+      };
+      showGestureLabel('⊕ Zoom Pulse', '#4fffb0');
+    }
+  } else {
+    // Hands lowered — stop oscillation, drift back to base zoom
+    if (state.zoomPulse) {
+      state.zoom = currentZoom;  // freeze at wherever we are right now
+      state.zoomPulse = null;
+    }
+  }
+}
+
+function connectWS() {
+  clearTimeout(reconnectTimer);
+  setKinectStatus('disconnected', 'Kinect — connecting…');
+
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    setKinectStatus('connected', 'Kinect — connected');
+    console.log('[WS] Connected to kinect_server');
+  };
+
+  ws.onmessage = e => {
+    try {
+      const g = JSON.parse(e.data);
+      handleGestureMessage(g);
+    } catch(err) { console.warn('[WS] Parse error', err); }
+  };
+
+  ws.onerror = () => {};
+  ws.onclose = () => {
+    setKinectStatus('disconnected', 'Kinect — offline');
+    lastJoints  = null;
+    lastGesture = null;
+    reconnectTimer = setTimeout(connectWS, 3000);
+  };
+}
+
+connectWS();
+
+/* ═══════════════════════════════════════════════
+   Render Loop
+═══════════════════════════════════════════════ */
+let lastFpsTime = 0, frames = 0;
+const fpsEl = document.getElementById('fps');
+
+function render(ms) {
+  const t = ms * 0.001;
+
+  /* FPS */
+  frames++;
+  if (t - lastFpsTime >= 1.0) {
+    fpsEl.textContent = frames + ' FPS';
+    frames = 0; lastFpsTime = t;
+  }
+
+  /* Speed — oscillate while left hand is up, otherwise use slider */
+  let effectiveSpeed;
+  if (state.speedOscillate) {
+    const so  = state.speedOscillate;
+    const age = t - so.startTime;
+    // sine wave: starts at mid, rises to max, drops to min, back to mid …
+    const osc = Math.sin((age / so.period) * Math.PI * 2);
+    const mid = (so.max + so.min) / 2;
+    const amp = (so.max - so.min) / 2;
+    effectiveSpeed = mid + amp * osc;
+    slSpeed.value  = effectiveSpeed.toFixed(2);
+  } else {
+    effectiveSpeed = state.speed;
+  }
+
+  /* Zoom — oscillate while both hands up, otherwise lerp to slider value */
+  let effectiveZoom;
+  if (state.zoomPulse) {
+    const zp  = state.zoomPulse;
+    const age = t - zp.startTime;
+    // sine oscillation: starts at base, goes to max, down to min, back up …
+    const osc = Math.sin((age / zp.period) * Math.PI * 2 - Math.PI / 2); // -1..1, starts at -1
+    const mid = (zp.max + zp.min) / 2;
+    const amp = (zp.max - zp.min) / 2;
+    effectiveZoom = mid + amp * osc;
+    currentZoom   = effectiveZoom;
+    slZoom.value  = effectiveZoom.toFixed(2);
+  } else {
+    // drift back toward the manual slider value
+    const target = state.zoom;
+    currentZoom += 0.04 * (target - currentZoom);
+    effectiveZoom = currentZoom;
+  }
+
+  gl.uniform2f(U.res,   canvas.width, canvas.height);
+  gl.uniform1f(U.time,  t);
+  gl.uniform1f(U.speed, effectiveSpeed);
+  gl.uniform1f(U.sym,   state.sym);
+  gl.uniform1f(U.zoom,  effectiveZoom);
+  gl.uniform1f(U.hue,   state.hue);
+  gl.uniform1i(U.mode,  state.mode);
+  gl.uniform2fv(U.mouse, state.mouse);
+
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+  /* skeleton overlay every 2nd frame */
+  if (frames % 2 === 0) drawSkeleton(lastJoints, lastGesture);
+
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
