@@ -67,6 +67,7 @@
     .icon-btn { background:transparent; border:1px solid var(--ui-border); border-radius:9px; width:36px; height:36px; display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text-dim); font-size:16px; transition:all 0.22s ease; }
     .icon-btn:hover  { border-color:var(--accent); color:var(--text); box-shadow:0 0 12px rgba(180,124,255,0.3); }
     .icon-btn.active { border-color:var(--accent); color:var(--accent); box-shadow:0 0 14px rgba(180,124,255,0.4); }
+    .icon-btn.auto-on { border-color:#4fffb0; color:#4fffb0; box-shadow:0 0 14px rgba(79,255,176,0.45); }
 
     #title-badge { position:fixed; top:24px; left:50%; transform:translateX(-50%); background:var(--ui-bg); border:1px solid var(--ui-border); border-radius:100px; backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); padding:8px 22px; font-size:13px; font-weight:200; letter-spacing:0.25em; color:var(--text-dim); text-transform:uppercase; z-index:100; transition:opacity 0.6s; white-space:nowrap; animation:pulse-glow 4s ease-in-out infinite; }
     #title-badge span { color:var(--accent); font-weight:600; }
@@ -120,22 +121,7 @@
     #gesture-flash.flash { opacity: 1; }
 
     /* gesture label */
-    #gesture-label {
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      font-size: 18px;
-      letter-spacing: 0.2em;
-      text-transform: uppercase;
-      color: var(--accent);
-      text-shadow: 0 0 30px var(--accent);
-      z-index: 200;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.3s ease;
-    }
-    #gesture-label.show { opacity: 1; }
+    #gesture-label { display: none; }
 
     #hide-hint { font-size:10px; color:var(--text-dim); letter-spacing:0.12em; text-transform:uppercase; opacity:0.6; }
 
@@ -176,6 +162,7 @@
     <div class="divider"></div>
     <button class="icon-btn" id="btn-fullscreen" title="Fullscreen (F)">⛶</button>
     <button class="icon-btn active" id="btn-hud" title="Hide UI (H)">◉</button>
+    <button class="icon-btn" id="btn-auto" title="Auto-cycle modes (simulates no human)">⟳</button>
   </div>
 
   <div class="panel" id="ctrl-panel">
@@ -452,6 +439,16 @@ slSym.addEventListener('input',   e => state.sym  = parseInt(e.target.value));
 slZoom.addEventListener('input',  e => { state.kinectZoom = null; state.zoom = parseFloat(e.target.value); });
 slHue.addEventListener('input',   e => state.hue  = parseFloat(e.target.value));
 
+document.getElementById('btn-auto').addEventListener('click', () => {
+  if (autoModeCycling) {
+    stopAutoMode();
+    lastTrackedTime = performance.now() / 1000;  // reset idle timer
+  } else {
+    lastTrackedTime = 0;   // force idle condition
+    startAutoMode();
+  }
+});
+
 /* fullscreen */
 function toggleFS() {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen();
@@ -598,6 +595,9 @@ function setKinectStatus(s, text) {
 }
 
 function handleGestureMessage(g) {
+  /* when auto-cycling, pretend no one is there */
+  if (autoModeCycling) return;
+
   lastGesture = g;
   lastJoints  = g.joints || null;
 
@@ -606,6 +606,10 @@ function handleGestureMessage(g) {
     skelCanvas.classList.remove('hidden');
     return;
   }
+
+  /* human visible — refresh timer and cancel any auto-cycling */
+  lastTrackedTime = performance.now() / 1000;
+  stopAutoMode();
 
   setKinectStatus('tracked', 'Kinect — tracking ✦');
 
@@ -678,13 +682,81 @@ function connectWS() {
   ws.onerror = () => {};
   ws.onclose = () => {
     setKinectStatus('disconnected', 'Kinect — offline');
-    lastJoints  = null;
-    lastGesture = null;
-    reconnectTimer = setTimeout(connectWS, 3000);
+    lastJoints      = null;
+    lastGesture     = null;
+    // treat disconnect as "no human" so idle timer can fire
+    lastTrackedTime = performance.now() / 1000;
+    reconnectTimer  = setTimeout(connectWS, 3000);
   };
 }
 
 connectWS();
+
+/* ═══════════════════════════════════════════════
+   Auto-mode: random parameter drift (no human for 15 s)
+═══════════════════════════════════════════════ */
+const AUTO_IDLE_SECS = 15;   // seconds without human before starting
+
+let lastTrackedTime = performance.now() / 1000;
+let autoModeTimer   = null;
+let autoModeCycling = false;
+
+// Current smoothed auto values (lerped toward targets each frame)
+const autoVal = { sym: 8, zoom: 1.0, hue: 0.0, speed: 1.0 };
+
+// Random targets we drift toward
+const autoTarget = { sym: 8, zoom: 1.0, hue: 0.0, speed: 1.0 };
+
+function rnd(min, max) { return min + Math.random() * (max - min); }
+
+function randomizeAutoTargets() {
+  autoTarget.sym   = Math.round(rnd(3, 22));    // symmetry 3–22
+  autoTarget.zoom  = rnd(0.4, 2.4);             // zoom
+  autoTarget.hue   = rnd(0.0, 1.0);             // full palette rotation
+  autoTarget.speed = rnd(0.2, 2.2);             // speed
+}
+
+function scheduleNextChange() {
+  const delay = 5000 + Math.random() * 25000;  // 5 s – 30 s
+  autoModeTimer = setTimeout(() => {
+    randomizeAutoTargets();
+    scheduleNextChange();
+  }, delay);
+}
+
+function startAutoMode() {
+  if (autoModeCycling) return;
+  autoModeCycling = true;
+  autoVal.sym   = state.sym;
+  autoVal.zoom  = currentZoom;
+  autoVal.hue   = state.hue;
+  autoVal.speed = state.speed;
+  randomizeAutoTargets();
+  scheduleNextChange();
+  document.getElementById('btn-auto').classList.add('auto-on');
+  skelCanvas.classList.add('hidden');
+  lastJoints  = null;
+  lastGesture = null;
+}
+
+function stopAutoMode() {
+  if (!autoModeCycling) return;
+  autoModeCycling = false;
+  clearTimeout(autoModeTimer);
+  autoModeTimer = null;
+  // write smoothed auto values back to state so nothing jumps
+  state.sym   = Math.round(autoVal.sym);
+  state.zoom  = autoVal.zoom;
+  state.hue   = autoVal.hue;
+  state.speed = autoVal.speed;
+  currentZoom = autoVal.zoom;
+  slSym.value   = state.sym;
+  slZoom.value  = state.zoom.toFixed(2);
+  slHue.value   = state.hue.toFixed(3);
+  slSpeed.value = state.speed.toFixed(2);
+  document.getElementById('btn-auto').classList.remove('auto-on');
+  skelCanvas.classList.remove('hidden');
+}
 
 /* ═══════════════════════════════════════════════
    Render Loop
@@ -702,46 +774,71 @@ function render(ms) {
     frames = 0; lastFpsTime = t;
   }
 
-  /* Speed — oscillate while left hand is up, otherwise use slider */
-  let effectiveSpeed;
-  if (state.speedOscillate) {
-    const so  = state.speedOscillate;
-    const age = t - so.startTime;
-    // sine wave: starts at mid, rises to max, drops to min, back to mid …
-    const osc = Math.sin((age / so.period) * Math.PI * 2);
-    const mid = (so.max + so.min) / 2;
-    const amp = (so.max - so.min) / 2;
-    effectiveSpeed = mid + amp * osc;
-    slSpeed.value  = effectiveSpeed.toFixed(2);
-  } else {
-    effectiveSpeed = state.speed;
+  /* Auto-mode: start when no human for AUTO_IDLE_SECS */
+  if (!autoModeCycling) {
+    if (t - lastTrackedTime >= AUTO_IDLE_SECS) startAutoMode();
   }
 
-  /* Zoom — oscillate while both hands up, otherwise lerp to slider value */
-  let effectiveZoom;
-  if (state.zoomPulse) {
-    const zp  = state.zoomPulse;
-    const age = t - zp.startTime;
-    // sine oscillation: starts at base, goes to max, down to min, back up …
-    const osc = Math.sin((age / zp.period) * Math.PI * 2 - Math.PI / 2); // -1..1, starts at -1
-    const mid = (zp.max + zp.min) / 2;
-    const amp = (zp.max - zp.min) / 2;
-    effectiveZoom = mid + amp * osc;
-    currentZoom   = effectiveZoom;
+  /* Auto-mode: smoothly lerp parameters toward random targets */
+  const AL = 0.008;  // very slow lerp — organic drift feel
+  let effectiveSpeed, effectiveSym, effectiveZoom, effectiveHue;
+
+  if (autoModeCycling) {
+    autoVal.sym   += AL * (autoTarget.sym   - autoVal.sym);
+    autoVal.zoom  += AL * 0.4 * (autoTarget.zoom  - autoVal.zoom);
+    autoVal.hue   += AL * 0.3 * (autoTarget.hue   - autoVal.hue);
+    autoVal.speed += AL * (autoTarget.speed - autoVal.speed);   // same rate as sym
+    effectiveSym   = Math.round(autoVal.sym);
+    effectiveZoom  = autoVal.zoom;
+    effectiveHue   = autoVal.hue;
+    effectiveSpeed = autoVal.speed;
+    currentZoom    = effectiveZoom;
+    // animate sliders so user can see what's happening
+    slSym.value   = effectiveSym;
     slZoom.value  = effectiveZoom.toFixed(2);
+    slHue.value   = effectiveHue.toFixed(3);
+    slSpeed.value = effectiveSpeed.toFixed(2);
   } else {
-    // drift back toward the manual slider value
-    const target = state.zoom;
-    currentZoom += 0.04 * (target - currentZoom);
-    effectiveZoom = currentZoom;
+    /* manual / Kinect mode */
+
+    /* speed: oscillate if left hand up, else use slider */
+    if (state.speedOscillate) {
+      const so  = state.speedOscillate;
+      const age = t - so.startTime;
+      const osc = Math.sin((age / so.period) * Math.PI * 2);
+      const mid = (so.max + so.min) / 2;
+      const amp = (so.max - so.min) / 2;
+      effectiveSpeed = mid + amp * osc;
+      slSpeed.value  = effectiveSpeed.toFixed(2);
+    } else {
+      effectiveSpeed = state.speed;
+    }
+
+    /* zoom: oscillate if both hands up, else lerp to slider */
+    if (state.zoomPulse) {
+      const zp  = state.zoomPulse;
+      const age = t - zp.startTime;
+      const osc = Math.sin((age / zp.period) * Math.PI * 2 - Math.PI / 2);
+      const mid = (zp.max + zp.min) / 2;
+      const amp = (zp.max - zp.min) / 2;
+      effectiveZoom = mid + amp * osc;
+      currentZoom   = effectiveZoom;
+      slZoom.value  = effectiveZoom.toFixed(2);
+    } else {
+      currentZoom  += 0.04 * (state.zoom - currentZoom);
+      effectiveZoom = currentZoom;
+    }
+
+    effectiveSym = state.sym;
+    effectiveHue = state.hue;
   }
 
   gl.uniform2f(U.res,   canvas.width, canvas.height);
   gl.uniform1f(U.time,  t);
   gl.uniform1f(U.speed, effectiveSpeed);
-  gl.uniform1f(U.sym,   state.sym);
+  gl.uniform1f(U.sym,   effectiveSym);
   gl.uniform1f(U.zoom,  effectiveZoom);
-  gl.uniform1f(U.hue,   state.hue);
+  gl.uniform1f(U.hue,   effectiveHue);
   gl.uniform1i(U.mode,  state.mode);
   gl.uniform2fv(U.mouse, state.mouse);
 
