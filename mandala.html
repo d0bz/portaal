@@ -62,6 +62,31 @@
     input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 0 8px var(--accent); cursor:pointer; transition:transform 0.15s; }
     input[type=range]::-webkit-slider-thumb:hover { transform:scale(1.3); }
 
+    /* auto-mode checkbox */
+    .slider-header { display:flex; align-items:center; gap:7px; margin-bottom:2px; }
+    .auto-check { position:relative; display:flex; align-items:center; cursor:pointer; flex-shrink:0; }
+    .auto-check input { position:absolute; opacity:0; width:0; height:0; }
+    .auto-check .box {
+      width:13px; height:13px;
+      border:1.5px solid rgba(79,255,176,0.35);
+      border-radius:4px;
+      background:transparent;
+      transition:all 0.2s ease;
+      display:flex; align-items:center; justify-content:center;
+    }
+    .auto-check input:checked + .box {
+      background:rgba(79,255,176,0.18);
+      border-color:#4fffb0;
+      box-shadow:0 0 7px rgba(79,255,176,0.4);
+    }
+    .auto-check input:checked + .box::after {
+      content:'';
+      display:block;
+      width:5px; height:5px;
+      border-radius:2px;
+      background:#4fffb0;
+    }
+
     .divider { width:1px; height:36px; background:var(--ui-border); flex-shrink:0; }
 
     .icon-btn { background:transparent; border:1px solid var(--ui-border); border-radius:9px; width:36px; height:36px; display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text-dim); font-size:16px; transition:all 0.22s ease; }
@@ -167,22 +192,34 @@
 
   <div class="panel" id="ctrl-panel">
     <div class="slider-group">
-      <div class="slider-label">Speed</div>
+      <div class="slider-header">
+        <label class="auto-check" title="Include in auto-mode"><input type="checkbox" id="ck-speed" checked /><span class="box"></span></label>
+        <div class="slider-label">Speed</div>
+      </div>
       <input type="range" id="sl-speed" min="0.05" max="3.0" step="0.01" value="1.0" />
     </div>
     <div class="divider"></div>
     <div class="slider-group">
-      <div class="slider-label">Symmetry</div>
+      <div class="slider-header">
+        <label class="auto-check" title="Include in auto-mode"><input type="checkbox" id="ck-sym" checked /><span class="box"></span></label>
+        <div class="slider-label">Symmetry</div>
+      </div>
       <input type="range" id="sl-sym" min="3" max="24" step="1" value="8" />
     </div>
     <div class="divider"></div>
     <div class="slider-group">
-      <div class="slider-label">Zoom</div>
+      <div class="slider-header">
+        <label class="auto-check" title="Include in auto-mode"><input type="checkbox" id="ck-zoom" checked /><span class="box"></span></label>
+        <div class="slider-label">Zoom</div>
+      </div>
       <input type="range" id="sl-zoom" min="0.3" max="3.0" step="0.01" value="1.0" />
     </div>
     <div class="divider"></div>
     <div class="slider-group">
-      <div class="slider-label">Hue Shift</div>
+      <div class="slider-header">
+        <label class="auto-check" title="Include in auto-mode"><input type="checkbox" id="ck-hue" checked /><span class="box"></span></label>
+        <div class="slider-label">Hue Shift</div>
+      </div>
       <input type="range" id="sl-hue" min="0" max="1.0" step="0.001" value="0.0" />
     </div>
   </div>
@@ -697,9 +734,15 @@ connectWS();
 ═══════════════════════════════════════════════ */
 const AUTO_IDLE_SECS = 15;   // seconds without human before starting
 
-let lastTrackedTime = performance.now() / 1000;
-let autoModeTimer   = null;
-let autoModeCycling = false;
+let lastTrackedTime     = performance.now() / 1000;
+let autoModeTimer       = null;   // parameter-drift timeout
+let autoModeModeTimer   = null;   // 3-min mode-cycle interval
+let autoModeSpeedTimer  = null;   // 30-s speed-change interval
+let autoModeCycling     = false;
+
+// Modes to rotate through in auto (Lotus, Crystal, Vortex)
+const AUTO_MODE_SEQ = [0, 1, 2];
+let autoModeSeqIdx  = 0;
 
 // Current smoothed auto values (lerped toward targets each frame)
 const autoVal = { sym: 8, zoom: 1.0, hue: 0.0, speed: 1.0 };
@@ -713,7 +756,7 @@ function randomizeAutoTargets() {
   autoTarget.sym   = Math.round(rnd(3, 22));    // symmetry 3–22
   autoTarget.zoom  = rnd(0.4, 2.4);             // zoom
   autoTarget.hue   = rnd(0.0, 1.0);             // full palette rotation
-  autoTarget.speed = rnd(0.2, 2.2);             // speed
+  // speed is on its own 30-s timer — not changed here
 }
 
 function scheduleNextChange() {
@@ -733,6 +776,19 @@ function startAutoMode() {
   autoVal.speed = state.speed;
   randomizeAutoTargets();
   scheduleNextChange();
+  // speed changes independently every 30 s
+  autoTarget.speed  = rnd(0.2, 2.2);   // pick first target immediately
+  autoModeSpeedTimer = setInterval(() => {
+    autoTarget.speed = rnd(0.2, 2.2);
+  }, 30000);
+  // start at the nearest mode in the sequence
+  autoModeSeqIdx = AUTO_MODE_SEQ.indexOf(state.mode);
+  if (autoModeSeqIdx < 0) autoModeSeqIdx = 0;
+  setMode(AUTO_MODE_SEQ[autoModeSeqIdx]);
+  autoModeModeTimer = setInterval(() => {
+    autoModeSeqIdx = (autoModeSeqIdx + 1) % AUTO_MODE_SEQ.length;
+    setMode(AUTO_MODE_SEQ[autoModeSeqIdx]);
+  }, 3 * 60 * 1000);   // every 3 minutes
   document.getElementById('btn-auto').classList.add('auto-on');
   skelCanvas.classList.add('hidden');
   lastJoints  = null;
@@ -743,7 +799,11 @@ function stopAutoMode() {
   if (!autoModeCycling) return;
   autoModeCycling = false;
   clearTimeout(autoModeTimer);
-  autoModeTimer = null;
+  clearInterval(autoModeModeTimer);
+  clearInterval(autoModeSpeedTimer);
+  autoModeTimer      = null;
+  autoModeModeTimer  = null;
+  autoModeSpeedTimer = null;
   // write smoothed auto values back to state so nothing jumps
   state.sym   = Math.round(autoVal.sym);
   state.zoom  = autoVal.zoom;
@@ -784,20 +844,30 @@ function render(ms) {
   let effectiveSpeed, effectiveSym, effectiveZoom, effectiveHue;
 
   if (autoModeCycling) {
-    autoVal.sym   += AL * (autoTarget.sym   - autoVal.sym);
-    autoVal.zoom  += AL * 0.4 * (autoTarget.zoom  - autoVal.zoom);
-    autoVal.hue   += AL * 0.3 * (autoTarget.hue   - autoVal.hue);
-    autoVal.speed += AL * (autoTarget.speed - autoVal.speed);   // same rate as sym
+    const ckSym   = document.getElementById('ck-sym').checked;
+    const ckSpeed = document.getElementById('ck-speed').checked;
+    const ckZoom  = document.getElementById('ck-zoom').checked;
+    const ckHue   = document.getElementById('ck-hue').checked;
+
+    /* only drift checked parameters; locked ones snap back to manual value */
+    if (ckSym)   autoVal.sym   += AL * (autoTarget.sym   - autoVal.sym);
+    else         autoVal.sym    = state.sym;
+    if (ckSpeed) autoVal.speed += AL * (autoTarget.speed - autoVal.speed);
+    else         autoVal.speed  = state.speed;
+    if (ckZoom)  autoVal.zoom  += AL * 0.4 * (autoTarget.zoom  - autoVal.zoom);
+    else         autoVal.zoom   = state.zoom;
+    if (ckHue)   autoVal.hue  += AL * 0.3 * (autoTarget.hue   - autoVal.hue);
+    else         autoVal.hue   = state.hue;
+
     effectiveSym   = Math.round(autoVal.sym);
     effectiveZoom  = autoVal.zoom;
     effectiveHue   = autoVal.hue;
     effectiveSpeed = autoVal.speed;
     currentZoom    = effectiveZoom;
-    // animate sliders so user can see what's happening
-    slSym.value   = effectiveSym;
-    slZoom.value  = effectiveZoom.toFixed(2);
-    slHue.value   = effectiveHue.toFixed(3);
-    slSpeed.value = effectiveSpeed.toFixed(2);
+    if (ckSym)   slSym.value   = effectiveSym;
+    if (ckSpeed) slSpeed.value = effectiveSpeed.toFixed(2);
+    if (ckZoom)  slZoom.value  = effectiveZoom.toFixed(2);
+    if (ckHue)   slHue.value   = effectiveHue.toFixed(3);
   } else {
     /* manual / Kinect mode */
 
