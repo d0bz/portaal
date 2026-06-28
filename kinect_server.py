@@ -747,6 +747,13 @@ async def kinect_loop(provider, detector, fps=20):
         gesture = detector.detect(joints)
         if gesture:
             msg = dict(gesture)
+        elif is_debug:
+            # No pose detected — send a stub so the camera frame still arrives
+            msg = {"tracked": False}
+        else:
+            msg = None
+
+        if msg is not None:
             if is_debug:
                 # Attach camera frame (base64 JPEG 320×240) and 2-D landmarks
                 if getattr(provider, '_dbg_frame', None):
