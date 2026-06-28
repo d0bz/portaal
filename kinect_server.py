@@ -32,6 +32,10 @@ import sys
 import os as _os
 import websockets
 
+# Path to the saved preprocessing config (machine-specific, not in git)
+_CONFIG_FILE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                             'kinect_config.json')
+
 try:
     import websockets.asyncio.server as _ws_asyncio
 except ImportError:
@@ -282,6 +286,30 @@ class KinectProvider(SkeletonProvider):
         self._dbg_frame  = None   # last frame as JPEG base64 (320×240)
         self._dbg_j2d    = {}     # last 2-D normalized landmarks {name: {x,y}}
 
+        # Auto-load saved config (overrides built-in defaults)
+        # CLI --tilt is re-applied afterwards so it always wins.
+        saved_tilt = None
+        if _os.path.exists(_CONFIG_FILE):
+            try:
+                with open(_CONFIG_FILE) as _f:
+                    _saved = json.load(_f)
+                saved_tilt = _saved.pop('tilt', None)   # handle tilt separately
+                # apply_config needs freenect to set tilt; pass without tilt first
+                if _saved:
+                    self.apply_config(_saved)
+                print(f"[Config] Loaded saved config from kinect_config.json")
+            except Exception as _e:
+                print(f"[Config] Could not load kinect_config.json: {_e}")
+
+        # If --tilt was given explicitly it takes priority over saved tilt;
+        # otherwise restore the saved tilt angle.
+        if tilt_degrees != 0:
+            pass   # already applied above in the motor-tilt block
+        elif saved_tilt is not None:
+            ok = self._freenect.set_tilt(int(saved_tilt))
+            self._tilt = int(saved_tilt)
+            print(f"[Config] Restored saved tilt {saved_tilt:+.0f}° {'OK' if ok else '(motor unsupported)'}")
+
     # ── IR preprocessing pipeline ──────────────────
     def _preprocess_ir(self, ir_frame):
         """
@@ -465,6 +493,17 @@ class KinectProvider(SkeletonProvider):
             self._freenect.set_tilt(0)
             print("[Kinect] Motor returned to level (0°).")
         self._freenect.shutdown()
+
+    def save_config(self):
+        """Persist current preprocessing params + tilt to kinect_config.json."""
+        try:
+            with open(_CONFIG_FILE, 'w') as f:
+                json.dump(self.get_config(), f, indent=2)
+            print(f"[Config] ✓ Saved to kinect_config.json")
+            return True
+        except Exception as e:
+            print(f"[Config] Save failed: {e}")
+            return False
 
     def get_config(self):
         """Return current preprocessing params as a plain dict (for debug panel)."""
@@ -725,6 +764,16 @@ async def handler(ws):
                 data = json.loads(raw)
                 if data.get('type') == 'config' and _provider:
                     _provider.apply_config(data.get('params', {}))
+                elif data.get('type') == 'save_config' and _provider:
+                    ok = _provider.save_config()
+                    try:
+                        await ws.send(json.dumps({
+                            'type': 'config_saved',
+                            'ok':   ok,
+                            'file': 'kinect_config.json',
+                        }))
+                    except Exception:
+                        pass
             except Exception as ex:
                 print(f"[Config] parse error: {ex}")
     except Exception:
