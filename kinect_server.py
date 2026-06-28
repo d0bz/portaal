@@ -255,25 +255,41 @@ class KinectProvider(SkeletonProvider):
         print(f"[Kinect] Stand 1.5–3 m away, full body in view.")
 
         # CLAHE for IR contrast enhancement (created once, reused every frame)
-        self._clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        self._clahe_clip  = 3.0
+        self._clahe_tile  = 8
+        self._clahe       = cv2.createCLAHE(clipLimit=self._clahe_clip,
+                                            tileGridSize=(self._clahe_tile, self._clahe_tile))
+
+        # Preprocessing parameters — all tunable live via debug panel
+        self._depth_mask_enabled  = True
+        self._depth_percentile    = 65     # top N% = person (lower = more inclusive)
+        self._depth_min_valid     = 8000   # minimum valid pixels before using mask
+        self._bg_fill             = 100    # grey value for masked-out background
+        self._dilate_ksize        = 11     # dilation kernel size (px, odd)
+        self._dilate_iter         = 2      # dilation iterations
+        self._depth_mask_interval = 6      # frames between depth refreshes
+        self._blur_enabled        = True
+        self._blur_ksize          = 7      # Gaussian blur kernel (px, odd)
+        self._clahe_enabled       = True
 
         # Smoothing / persistence state
         self._smooth_joints     = {}    # EMA-smoothed joints
         self._last_joints_time  = 0.0   # time of last good detection
-        self._cached_depth_mask = None  # depth mask, refreshed every 6 frames
+        self._cached_depth_mask = None  # depth mask, refreshed every N frames
         self._depth_mask_frame  = -99
 
         # Debug streaming state
         self._dbg_frame  = None   # last frame as JPEG base64 (320×240)
         self._dbg_j2d    = {}     # last 2-D normalized landmarks {name: {x,y}}
 
-    # ── IR preprocessing pipeline ──────────────────────
+    # ── IR preprocessing pipeline ──────────────────
     def _preprocess_ir(self, ir_frame):
         """
+        All steps are controlled by live-tunable instance variables so
+        the debug panel can adjust them without restarting.
         1. Optional mirror flip.
-        2. Depth-based background removal — mask cached every 6 frames so we
-           only block on one freenect sync call per frame, not two.
-        3. Gaussian blur — removes IR speckle noise from structured light.
+        2. Depth-based background removal (cached every _depth_mask_interval frames).
+        3. Gaussian blur — removes IR speckle noise.
         4. CLAHE         — boosts local contrast between body parts.
         """
         gray = ir_frame[:, :, 0].copy()
@@ -281,26 +297,39 @@ class KinectProvider(SkeletonProvider):
         if self._mirror:
             gray = gray[:, ::-1]
 
-        # Refresh depth mask every 6 frames (background is static)
-        if (self._frame_num - self._depth_mask_frame) >= 6:
-            depth = self._freenect.get_depth()
-            if depth is not None:
-                dg    = depth[:, :, 0].astype(self._np.float32)
-                valid = dg > 15
-                if valid.sum() > 8000:
-                    thresh  = self._np.percentile(dg[valid], 65)
-                    mask_u8 = ((dg > thresh) & valid).astype(self._np.uint8) * 255
-                    kernel  = self._np.ones((11, 11), self._np.uint8)
-                    mask_u8 = self._cv2.dilate(mask_u8, kernel, iterations=2)
-                    self._cached_depth_mask = mask_u8 > 0
-            self._depth_mask_frame = self._frame_num
+        # Step 1: depth mask (cached, refreshed every _depth_mask_interval frames)
+        if self._depth_mask_enabled:
+            if (self._frame_num - self._depth_mask_frame) >= self._depth_mask_interval:
+                depth = self._freenect.get_depth()
+                if depth is not None:
+                    dg    = depth[:, :, 0].astype(self._np.float32)
+                    valid = dg > 15
+                    if valid.sum() > self._depth_min_valid:
+                        thresh  = self._np.percentile(dg[valid], self._depth_percentile)
+                        mask_u8 = ((dg > thresh) & valid).astype(self._np.uint8) * 255
+                        k       = self._dilate_ksize | 1   # ensure odd
+                        kernel  = self._np.ones((k, k), self._np.uint8)
+                        mask_u8 = self._cv2.dilate(mask_u8, kernel,
+                                                   iterations=self._dilate_iter)
+                        self._cached_depth_mask = mask_u8 > 0
+                self._depth_mask_frame = self._frame_num
 
-        if self._cached_depth_mask is not None:
-            gray[~self._cached_depth_mask] = 100   # neutral grey background
+            if self._cached_depth_mask is not None:
+                gray[~self._cached_depth_mask] = self._bg_fill
+        else:
+            self._cached_depth_mask = None
 
-        gray = self._cv2.GaussianBlur(gray, (7, 7), 0)
-        gray = self._clahe.apply(gray)
+        # Step 2: Gaussian blur
+        if self._blur_enabled:
+            k    = self._blur_ksize | 1
+            gray = self._cv2.GaussianBlur(gray, (k, k), 0)
+
+        # Step 3: CLAHE
+        if self._clahe_enabled:
+            gray = self._clahe.apply(gray)
+
         return self._np.stack([gray, gray, gray], axis=2)
+
 
     def get_frame(self):
         # Capture raw frame
@@ -436,6 +465,67 @@ class KinectProvider(SkeletonProvider):
             self._freenect.set_tilt(0)
             print("[Kinect] Motor returned to level (0°).")
         self._freenect.shutdown()
+
+    def get_config(self):
+        """Return current preprocessing params as a plain dict (for debug panel)."""
+        return {
+            "depth_mask_enabled":  self._depth_mask_enabled,
+            "depth_percentile":    self._depth_percentile,
+            "depth_min_valid":     self._depth_min_valid,
+            "bg_fill":             self._bg_fill,
+            "dilate_ksize":        self._dilate_ksize,
+            "dilate_iter":         self._dilate_iter,
+            "depth_mask_interval": self._depth_mask_interval,
+            "blur_enabled":        self._blur_enabled,
+            "blur_ksize":          self._blur_ksize,
+            "clahe_enabled":       self._clahe_enabled,
+            "clahe_clip":          self._clahe_clip,
+            "clahe_tile":          self._clahe_tile,
+        }
+
+    def apply_config(self, params):
+        """Apply live config updates from the debug panel (called from asyncio thread)."""
+        cv2, np = self._cv2, self._np
+        clahe_dirty = False
+
+        if 'depth_mask_enabled'  in params:
+            self._depth_mask_enabled  = bool(params['depth_mask_enabled'])
+            self._depth_mask_frame    = -99   # force immediate refresh
+        if 'depth_percentile'    in params:
+            self._depth_percentile    = float(params['depth_percentile'])
+            self._depth_mask_frame    = -99
+        if 'depth_min_valid'     in params:
+            self._depth_min_valid     = int(params['depth_min_valid'])
+            self._depth_mask_frame    = -99
+        if 'bg_fill'             in params:
+            self._bg_fill             = int(params['bg_fill'])
+        if 'dilate_ksize'        in params:
+            self._dilate_ksize        = max(1, int(params['dilate_ksize']))
+            self._depth_mask_frame    = -99
+        if 'dilate_iter'         in params:
+            self._dilate_iter         = max(0, int(params['dilate_iter']))
+            self._depth_mask_frame    = -99
+        if 'depth_mask_interval' in params:
+            self._depth_mask_interval = max(1, int(params['depth_mask_interval']))
+            self._depth_mask_frame    = -99
+        if 'blur_enabled'        in params:
+            self._blur_enabled        = bool(params['blur_enabled'])
+        if 'blur_ksize'          in params:
+            self._blur_ksize          = max(1, int(params['blur_ksize']))
+        if 'clahe_enabled'       in params:
+            self._clahe_enabled       = bool(params['clahe_enabled'])
+        if 'clahe_clip'          in params:
+            self._clahe_clip          = float(params['clahe_clip'])
+            clahe_dirty               = True
+        if 'clahe_tile'          in params:
+            self._clahe_tile          = int(params['clahe_tile'])
+            clahe_dirty               = True
+        if clahe_dirty:
+            self._clahe = cv2.createCLAHE(
+                clipLimit=self._clahe_clip,
+                tileGridSize=(self._clahe_tile, self._clahe_tile))
+
+        print(f"[Config] ✓ {list(params.keys())}")
 
 
 # ═════════════════════════════════════════════════════
@@ -598,7 +688,8 @@ class GestureDetector:
 # ═════════════════════════════════════════════════════
 #  WebSocket server
 # ═════════════════════════════════════════════════════
-clients = set()
+clients  = set()
+_provider = None   # set by main() so handler can forward config messages
 
 
 async def broadcast(msg):
@@ -611,8 +702,25 @@ async def handler(ws):
     clients.add(ws)
     addr = getattr(ws, "remote_address", "?")
     print(f"[WS] Client connected ({addr}) — total: {len(clients)}")
+    # Send current preprocessing config so debug sliders initialise correctly
+    if _provider and hasattr(_provider, 'get_config'):
+        try:
+            await ws.send(json.dumps({
+                "type": "server_config",
+                "params": _provider.get_config()
+            }))
+        except Exception:
+            pass
     try:
-        await ws.wait_closed()
+        async for raw in ws:
+            try:
+                data = json.loads(raw)
+                if data.get('type') == 'config' and _provider:
+                    _provider.apply_config(data.get('params', {}))
+            except Exception as ex:
+                print(f"[Config] parse error: {ex}")
+    except Exception:
+        pass
     finally:
         clients.discard(ws)
         print(f"[WS] Client disconnected — total: {len(clients)}")
@@ -643,6 +751,7 @@ async def kinect_loop(provider, detector, fps=20):
 
 
 async def main(args):
+    global _provider
     if args.simulate:
         provider = SimulatedProvider()
     else:
@@ -659,6 +768,7 @@ async def main(args):
             mirror=args.mirror,
         )
         provider._debug = args.debug
+    _provider = provider
 
     detector = GestureDetector()
 
