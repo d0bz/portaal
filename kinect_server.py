@@ -764,7 +764,6 @@ async def kinect_loop(provider, detector, fps=20):
                 frame_b64 = getattr(provider, '_dbg_frame', None)
                 if frame_b64:
                     msg['frame_b64'] = frame_b64
-                    nonlocal first_frame_sent
                     if not first_frame_sent:
                         kb = len(frame_b64) * 3 / 4 / 1024
                         print(f"[Debug] First frame sent! ({kb:.1f} KB JPEG)")
