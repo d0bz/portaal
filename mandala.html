@@ -632,7 +632,12 @@ function setKinectStatus(s, text) {
 }
 
 function handleGestureMessage(g) {
-  /* when auto-cycling, pretend no one is there */
+  // If a real human is detected while auto-cycling → break out of auto mode first
+  if (g.tracked && autoModeCycling) {
+    stopAutoMode();
+  }
+
+  /* still in auto-mode (no human yet) → ignore */
   if (autoModeCycling) return;
 
   lastGesture = g;

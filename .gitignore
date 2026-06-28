@@ -1,0 +1,18 @@
+# MediaPipe model files (large binaries — download separately)
+*.task
+
+# OpenNI2 / NiTE2 stubs and runtime directories
+OpenNI2/
+nite2_stub.so
+OpenNI.ini
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
