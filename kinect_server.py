@@ -739,6 +739,11 @@ async def kinect_loop(provider, detector, fps=20):
     loop      = asyncio.get_running_loop()
     is_debug  = getattr(provider, '_debug', False)
     print(f"[Loop] Streaming at {fps} fps …")
+    if is_debug:
+        print(f"[Debug] ★ Debug mode ON — camera frames will be streamed to debug.html")
+    else:
+        print(f"[Debug] ⚠ Debug mode OFF — start with --debug to see camera feed")
+    first_frame_sent = False
     while True:
         t0 = time.monotonic()
         # Run blocking freenect read + MediaPipe inference in a thread pool
@@ -756,8 +761,17 @@ async def kinect_loop(provider, detector, fps=20):
         if msg is not None:
             if is_debug:
                 # Attach camera frame (base64 JPEG 320×240) and 2-D landmarks
-                if getattr(provider, '_dbg_frame', None):
-                    msg['frame_b64'] = provider._dbg_frame
+                frame_b64 = getattr(provider, '_dbg_frame', None)
+                if frame_b64:
+                    msg['frame_b64'] = frame_b64
+                    nonlocal first_frame_sent
+                    if not first_frame_sent:
+                        kb = len(frame_b64) * 3 / 4 / 1024
+                        print(f"[Debug] First frame sent! ({kb:.1f} KB JPEG)")
+                        first_frame_sent = True
+                else:
+                    if not first_frame_sent:
+                        print(f"[Debug] WARNING: _dbg_frame is None — frame not captured yet")
                 if getattr(provider, '_dbg_j2d', None):
                     msg['joints_2d'] = provider._dbg_j2d
             await broadcast(msg)

@@ -699,11 +699,22 @@ function connect() {
     if (msg.type === 'server_config') {
       applyConfigToUI(msg.params);
       document.getElementById('cfg-status').textContent = 'Config loaded from server';
+      console.log('[Debug] server_config received:', msg.params);
       return;
     }
 
     msgCount++;
     document.getElementById('msg-ctr').textContent = msgCount;
+
+    // Log every 30 messages so you can see what's arriving in DevTools
+    if (msgCount <= 3 || msgCount % 30 === 0) {
+      const keys = Object.keys(msg);
+      const hasFrame = !!msg.frame_b64;
+      console.log(`[Debug] msg #${msgCount} keys=[${keys}] frame=${hasFrame} tracked=${msg.tracked}`);
+      if (!hasFrame && msgCount <= 5) {
+        console.warn('[Debug] No frame_b64 — is server running with --debug flag?');
+      }
+    }
 
     const now = performance.now();
     if (lastFrameTime) {
@@ -722,6 +733,7 @@ function connect() {
       document.getElementById('frame-ctr').textContent = frameCount;
       joints2d = msg.joints_2d || {};
       img.src = 'data:image/jpeg;base64,' + msg.frame_b64;
+      if (frameCount === 1) console.log('[Debug] First frame rendered!', msg.frame_b64.length, 'chars');
     } else if (!hasSeenFrame) {
       document.getElementById('no-debug-warn').style.display = 'inline';
     }
