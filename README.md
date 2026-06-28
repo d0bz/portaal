@@ -1,9 +1,9 @@
-# 🌀 Mandala Kaleidoscope — Psychedelic Flow
+# 🌀 Portaal — Psychedelic Mandala with Kinect Gesture Control
 
-A real-time GPU-rendered psychedelic mandala visualiser with optional **Xbox Kinect v1 gesture control**.  
-Everything runs in a single browser tab — no install, no build step.
+A real-time GPU-rendered psychedelic mandala visualiser with **Xbox Kinect v1 gesture control**.  
+Everything runs in a single browser tab — no build step, no install beyond Python deps.
 
-![Mandala Preview](https://img.shields.io/badge/WebGL-1.0-brightgreen) ![Python](https://img.shields.io/badge/Python-3.8%2B-blue) ![License](https://img.shields.io/badge/license-MIT-purple)
+![WebGL](https://img.shields.io/badge/WebGL-1.0-brightgreen) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-purple)
 
 ---
 
@@ -11,217 +11,198 @@ Everything runs in a single browser tab — no install, no build step.
 
 | File | Purpose |
 |---|---|
-| `mandala.html` | The full application — open in any modern browser |
+| `mandala.html` | Full application — open in any modern browser |
 | `kinect_server.py` | Python WebSocket bridge (Kinect ↔ browser) |
 | `requirements.txt` | Python dependencies |
-| `SETUP.md` | Detailed Linux Kinect driver install guide |
 | `README.md` | This file |
 
 ---
 
-## ⚡ Quick Start (no Kinect needed)
+## ⚡ Quick Start — no Kinect needed
 
-### Requirements
-- Any modern browser with WebGL support (Chrome, Firefox, Edge)
-- Python 3.8+
-
-### Step 1 — Install Python dependency
 ```bash
-pip install websockets
+pip install "websockets>=11"
+python3 kinect_server.py --simulate
 ```
 
-### Step 2 — Start the simulation server
+Then open `mandala.html` in your browser. It auto-connects to `ws://localhost:8765`.
+
+---
+
+## 🔴 Kinect v1 Setup (Linux, dark room)
+
+The server uses **libfreenect** (USB driver) + **MediaPipe Pose** (skeleton detection).  
+No OpenNI2/NiTE2 required.
+
+### 1 — System dependencies
+
 ```bash
-python kinect_server.py --simulate
+sudo apt install libfreenect-dev freenect
 ```
 
-You should see:
-```
-[Simulate] Running in simulation mode — no Kinect required.
-[Simulate] Gesture cycle: none → right → left → both → …
-[WS] Listening on ws://localhost:8765
-[Loop] Streaming at 30 fps …
-```
+> **USB permissions** — add yourself to the `plugdev` group so you don't need sudo:
+> ```bash
+> sudo adduser $USER plugdev
+> # log out and back in, then verify:
+> freenect-glview
+> ```
 
-### Step 3 — Open the visualiser
+### 2 — Python dependencies
+
 ```bash
-# Linux
-xdg-open mandala.html
-
-# macOS
-open mandala.html
-
-# Windows
-start mandala.html
+pip install "websockets>=11" mediapipe opencv-python
 ```
 
-Or just drag `mandala.html` into your browser.
+### 3 — Download MediaPipe pose model
 
-> The browser auto-connects to `ws://localhost:8765`.  
-> The **Kinect status badge** (top-left) turns purple when gestures are live.
-
----
-
-## 🎮 Gesture Controls (Kinect or Simulation)
-
-| Gesture | Action | Visual Feedback |
-|---|---|---|
-| 🖐 **Right hand raised** above shoulder | Cycles to next mandala mode | Purple flash + mode name |
-| ✋ **Left hand raised** and held up | Continuous speed wave: fast ↔ slow every 2 s | Pink flash + Speed slider animates |
-| 🙌 **Both hands raised** and held up | Zoom pulses in and out every 2.2 s | Green flash + Zoom slider animates |
-| ✋ **Hand lowered** | Effect stops, value freezes | — |
-
-**Detection threshold:** hand must be at least 10 cm above shoulder level.  
-**Mode change debounce:** 1.2 s between consecutive right-hand triggers.
-
----
-
-## 🖥 Manual UI Controls
-
-| Control | What it does |
-|---|---|
-| **Lotus / Crystal / Vortex / Fractal / Cosmic** buttons | Switch shader mode |
-| **Speed** slider | Animation playback rate (0.05 → 3.0) |
-| **Symmetry** slider | Radial fold count (3 → 24) |
-| **Zoom** slider | Pattern zoom level (0.3 → 3.0) |
-| **Hue Shift** slider | Rotate the entire colour palette |
-| `H` key | Toggle HUD visibility (clean for streaming) |
-| `F` key | Toggle fullscreen |
-| **⛶** button | Fullscreen |
-| **◉** button | Hide/show HUD |
-
----
-
-## 🎨 Shader Modes
-
-| Mode | Description |
-|---|---|
-| **Lotus** | Recursive space-folding — organic breathing petals |
-| **Crystal** | Mirror-folded geometry with icy prismatic glow lines |
-| **Vortex** | Angular-distortion spiral with rotating symmetry |
-| **Fractal** | Julia-set escape-time fractal with smooth colouring |
-| **Cosmic** | Warped fractal Brownian motion with layered mandala rings |
-
----
-
-## 🔴 Live Streaming (OBS / Twitch / YouTube)
-
-1. Open `mandala.html` in **Chrome** (best WebGL performance)
-2. Press `H` to hide the UI, `F` for fullscreen
-3. In **OBS Studio**:
-   - Add source → **Window Capture** → select the Chrome window, OR
-   - Add source → **Browser Source** → set URL to `file:///absolute/path/to/mandala.html`
-   - Set canvas to **1920×1080 @ 60fps**
-4. The pattern renders at your screen's native resolution — no loop, no end
-
----
-
-## 🕹 With a Real Xbox 360 Kinect (Linux)
-
-See **[SETUP.md](SETUP.md)** for the full driver installation guide.
-
-### Summary of what you need:
-```
-libfreenect        (USB driver)
-OpenNI2            (sensor middleware)
-NiTE2              (skeleton tracking)
-openni2-freenect   (bridge between libfreenect and OpenNI2)
-pip install websockets openni2 nite2
-```
-
-### Run with real Kinect:
 ```bash
-# Terminal 1
-python kinect_server.py
+# Lite model (~5 MB, recommended — fast, good accuracy)
+curl -L "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task" \
+     -o pose_landmarker_lite.task
 
-# Terminal 2
+# Optional: full model (~9 MB, more accurate but slower)
+curl -L "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task" \
+     -o pose_landmarker.task
+```
+
+### 4 — Run
+
+```bash
+# Terminal 1 — start the Kinect server
+python3 kinect_server.py
+
+# Terminal 2 — open the visualiser
 xdg-open mandala.html
 ```
 
-Stand **1.5 – 2.5 metres** from the sensor. The skeleton overlay appears in the bottom-right of the browser.
+Stand **1.5 – 2.5 metres** from the sensor with your **full body visible**.
 
 ---
 
-## 🌐 Serving over HTTP (optional)
+## 🛠 Server flags
 
-If you need to share on a local network or use OBS Browser Source with a URL:
+```
+python3 kinect_server.py [options]
+
+Camera modes (default: --ir):
+  --ir          IR camera — works in total darkness (recommended)
+  --color       RGB color camera — needs ambient light
+  --depth       Depth map — works in darkness, lower accuracy
+
+Model:
+  (default)     pose_landmarker_lite.task — fast, ~5 MB
+  --full        pose_landmarker.task — more accurate, ~9 MB, slower
+
+Image:
+  --mirror      Flip image horizontally (try if left/right gestures are swapped)
+
+Motor:
+  --tilt DEG    Tilt the Kinect motor up/down (-27..+27 degrees)
+                Use +20 if the camera is on the floor pointing upward
+                Motor returns to 0° automatically on shutdown
+
+Server:
+  --port PORT   WebSocket port (default: 8765)
+  --fps FPS     Target frames per second (default: 20)
+  --simulate    Animated fake skeleton — no Kinect required
+```
+
+### Common setups
 
 ```bash
-# Terminal 1 — Kinect server
-python kinect_server.py --simulate   # or without --simulate for real Kinect
+# Dark room, camera on floor tilted up
+python3 kinect_server.py --tilt 20
 
-# Terminal 2 — HTTP server
-python -m http.server 3000
+# Dark room, full-accuracy model
+python3 kinect_server.py --full --tilt 20
 
-# Then open:
-# http://localhost:3000/mandala.html
-# or from another device on your LAN:
-# http://YOUR_IP:3000/mandala.html
-```
+# Lit room (color camera gives better MediaPipe accuracy)
+python3 kinect_server.py --color
 
-> **Note:** When accessing from a different device, update the WebSocket URL in `mandala.html`  
-> (line `const WS_URL = 'ws://localhost:8765'`) to point to the server's IP address.
+# If left/right gestures appear swapped
+python3 kinect_server.py --mirror
 
----
-
-## 🐍 Python Requirements
-
-```
-websockets >= 11.0        # WebSocket server (required)
-openni2                   # Only needed with real Kinect
-nite2                     # Only needed with real Kinect
-```
-
-Install:
-```bash
-pip install -r requirements.txt
-
-# For real Kinect also run:
-pip install openni2 nite2
+# Test without a Kinect
+python3 kinect_server.py --simulate
 ```
 
 ---
 
-## 🖥 System Requirements
+## 📐 Placement guide
 
-| Component | Minimum | Recommended |
-|---|---|---|
-| GPU | Any with WebGL 1.0 | Dedicated GPU (GTX 1060+) |
-| Browser | Chrome 80+, Firefox 75+ | Chrome latest |
-| Python | 3.8 | 3.10+ |
-| OS | Windows / macOS / Linux | Linux (for Kinect) |
-| Display | Any | 1920×1080 or higher |
+| Distance | Result |
+|---|---|
+| < 1.0 m | ❌ Too close — depth invalid, body cut off |
+| 1.0 – 1.5 m | ⚠️ Close — legs may be cut off |
+| **1.5 – 2.5 m** | ✅ **Sweet spot — full body, best detection** |
+| 2.5 – 3.5 m | ✅ Still works, smaller in frame |
+| > 3.5 m | ⚠️ Marginal accuracy |
 
-> The internal render buffer dynamically matches your screen's native resolution  
-> (including HiDPI/Retina) — it looks crisp at any size and in fullscreen.
+**Camera height:** ~1.2–1.5 m (chest level) is ideal.  
+If on the floor, use `--tilt 20` to aim the camera upward.
+
+---
+
+## 🎮 Gesture controls
+
+| Gesture | Action |
+|---|---|
+| ✋ **Right hand** raised above shoulder | Cycle to next mandala mode |
+| 🖐 **Left hand** raised and held | Control animation speed (height = speed) |
+| 🙌 **Both hands** raised and held | Control zoom (height = zoom level) |
+
+Detection threshold: hand must be **10 cm above shoulder** level.  
+Mode-change debounce: **1.2 s** between consecutive right-hand triggers.
+
+---
+
+## 🖥 Manual UI controls
+
+| Control | Action |
+|---|---|
+| Mode buttons (Lotus / Crystal / Vortex / Fractal / Cosmic) | Switch shader |
+| Speed / Symmetry / Zoom / Hue Shift sliders | Manual parameter control |
+| `H` key | Toggle HUD (clean for streaming / installation) |
+| `F` key or ⛶ button | Fullscreen |
 
 ---
 
 ## 🔌 Architecture
 
 ```
-Xbox 360 Kinect (USB)
+Xbox 360 Kinect v1 (USB)
         │
         ▼
-libfreenect  ──────────────────────────────┐
-        │                                  │
-        ▼                                  │
-OpenNI2 + NiTE2  (skeleton joints)        │  Real Kinect path
-        │                                  │
-        ▼                             ─────┘
-kinect_server.py   ◄────────────────── --simulate flag (fake skeleton)
+libfreenect sync API  (USB driver, ctypes)
         │
-        │  WebSocket  ws://localhost:8765
-        │  JSON messages @ 30 fps
+        ├── IR camera (640×480 greyscale) ──┐
+        └── Depth stream (640×480 11-bit) ──┤
+                                             ▼
+                              Preprocessing pipeline:
+                              1. depth mask → remove background
+                              2. Gaussian blur → remove IR speckle
+                              3. CLAHE → local contrast boost
+                                             │
+                                             ▼
+                               MediaPipe PoseLandmarker
+                               (world-space skeleton, 15 joints)
+                                             │
+                              Confidence-weighted EMA smoothing
+                              + 2-second skeleton persistence
+                                             │
+                                             ▼
+kinect_server.py  WebSocket server (asyncio + thread pool)
+        │
+        │  ws://localhost:8765  JSON @ 20 fps
         ▼
 mandala.html  (Chrome / Firefox)
         │
         ▼
-WebGL Fragment Shader (GLSL)
-Renders at native screen resolution @ 60 fps
+WebGL Fragment Shader — renders at native screen resolution @ 60 fps
 ```
 
 ### WebSocket message format
+
 ```json
 {
   "tracked": true,
@@ -232,11 +213,12 @@ Renders at native screen resolution @ 60 fps
   "speed_ratio": 0.72,
   "zoom_ratio": 0.5,
   "joints": {
-    "HEAD":          { "x": 0.01, "y": 1.70 },
-    "LEFT_HAND":     { "x": -0.30, "y": 1.55 },
-    "RIGHT_HAND":    { "x":  0.30, "y": 1.05 },
-    "LEFT_SHOULDER": { "x": -0.22, "y": 1.45 },
-    ...
+    "HEAD":          { "x":  0.01, "y":  1.70 },
+    "NECK":          { "x":  0.00, "y":  1.50 },
+    "LEFT_SHOULDER": { "x": -0.22, "y":  1.45 },
+    "LEFT_HAND":     { "x": -0.30, "y":  1.55 },
+    "RIGHT_HAND":    { "x":  0.30, "y":  1.05 },
+    "..."
   }
 }
 ```
@@ -247,16 +229,18 @@ Renders at native screen resolution @ 60 fps
 
 | Problem | Fix |
 |---|---|
-| Kinect badge shows "offline" | Make sure `kinect_server.py` is running **before** opening the browser |
-| Gestures not triggering | Stand 1.5–2.5 m from sensor; ensure good ambient lighting |
-| Pattern looks stretched in fullscreen | Resize/reopen — canvas auto-adjusts on `fullscreenchange` |
-| `import websockets` fails | `pip install websockets` |
-| Port 8765 already in use | `fuser -k 8765/tcp` (Linux) or restart your terminal |
-| Low FPS | Close other GPU-heavy apps; use Chrome over Firefox for WebGL |
-| Kinect not detected | Try a powered USB hub — Kinect needs ~1 A at 5 V |
+| `ModuleNotFoundError: libfreenect_sync` | `sudo apt install libfreenect-dev freenect` |
+| `Permission denied` on USB | `sudo adduser $USER plugdev` then log out/in |
+| Skeleton flickers / disappears | Stand 1.5–2.5 m away; ensure full body is visible |
+| Gestures are L/R swapped | Add `--mirror` flag |
+| Pose is inaccurate | Try `--full` for the heavier model; or use `--color` with some light |
+| Motor tilt fails | Make sure Kinect is connected with data+power (powered USB hub recommended) |
+| Kinect badge shows "offline" in browser | Start `kinect_server.py` before opening `mandala.html` |
+| Port 8765 in use | `fuser -k 8765/tcp` |
+| Low FPS in browser | Use Chrome; close other GPU-heavy apps |
 
 ---
 
 ## 📄 License
 
-MIT — do whatever you like with it. Attribution appreciated but not required.
+MIT — do whatever you like with it.
