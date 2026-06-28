@@ -23,6 +23,7 @@ Compatible with websockets 11.x – 15.x
 """
 
 import asyncio
+import base64
 import json
 import math
 import time
@@ -194,6 +195,7 @@ class KinectProvider(SkeletonProvider):
         self._frame_num = 0
         self._mirror    = mirror
         self._tilt      = tilt_degrees
+        self._debug     = False   # set by --debug flag after init
 
         # ── MediaPipe model ──
         _dir = _os.path.dirname(_os.path.abspath(__file__))
@@ -261,6 +263,10 @@ class KinectProvider(SkeletonProvider):
         self._cached_depth_mask = None  # depth mask, refreshed every 6 frames
         self._depth_mask_frame  = -99
 
+        # Debug streaming state
+        self._dbg_frame  = None   # last frame as JPEG base64 (320×240)
+        self._dbg_j2d    = {}     # last 2-D normalized landmarks {name: {x,y}}
+
     # ── IR preprocessing pipeline ──────────────────────
     def _preprocess_ir(self, ir_frame):
         """
@@ -306,6 +312,13 @@ class KinectProvider(SkeletonProvider):
             frame = self._freenect.get_depth()
         else:   # color
             frame = self._freenect.get_video()
+
+        # Debug: encode preprocessed frame as small JPEG
+        if self._debug and frame is not None:
+            small = self._cv2.resize(frame, (320, 240))
+            _, buf = self._cv2.imencode(
+                '.jpg', small, [self._cv2.IMWRITE_JPEG_QUALITY, 70])
+            self._dbg_frame = base64.b64encode(buf).decode('ascii')
 
         detected_joints = None
         if frame is not None:
@@ -355,6 +368,32 @@ class KinectProvider(SkeletonProvider):
                         "z":          round((lh["z"] + rh["z"]) / 2, 4),
                         "confidence": min(lh["confidence"], rh["confidence"]),
                     }
+
+                # Debug: 2-D image-space landmarks (normalized 0-1)
+                if self._debug and result.pose_landmarks:
+                    lm2d = result.pose_landmarks[0]
+                    j2d  = {}
+                    for _n, _i in _MP_LANDMARKS.items():
+                        if _i is None:
+                            continue
+                        _l = lm2d[_i]
+                        j2d[_n] = {"x": round(_l.x, 4), "y": round(_l.y, 4)}
+                    # computed NECK / TORSO in 2-D
+                    if "LEFT_SHOULDER" in j2d and "RIGHT_SHOULDER" in j2d:
+                        _ls, _rs = j2d["LEFT_SHOULDER"], j2d["RIGHT_SHOULDER"]
+                        j2d["NECK"] = {
+                            "x": round((_ls["x"]+_rs["x"])/2, 4),
+                            "y": round((_ls["y"]+_rs["y"])/2 - 0.03, 4),
+                        }
+                    if "LEFT_HIP" in j2d and "RIGHT_HIP" in j2d:
+                        _lh, _rh = j2d["LEFT_HIP"], j2d["RIGHT_HIP"]
+                        j2d["TORSO"] = {
+                            "x": round((_lh["x"]+_rh["x"])/2, 4),
+                            "y": round((_lh["y"]+_rh["y"])/2, 4),
+                        }
+                    self._dbg_j2d = j2d
+                else:
+                    self._dbg_j2d = {}
 
         now = time.monotonic()
 
@@ -546,7 +585,11 @@ class GestureDetector:
             "speed_ratio":  round(speed_ratio, 4),
             "zoom_ratio":   round(zoom_ratio,  4),
             "joints": {
-                k: {"x": round(v["x"], 4), "y": round(v["y"], 4)}
+                k: {
+                    "x": round(v["x"], 4),
+                    "y": round(v["y"], 4),
+                    "c": round(v.get("confidence", 1.0), 3),
+                }
                 for k, v in joints.items()
             },
         }
@@ -576,8 +619,9 @@ async def handler(ws):
 
 
 async def kinect_loop(provider, detector, fps=20):
-    interval = 1.0 / fps
-    loop     = asyncio.get_running_loop()
+    interval  = 1.0 / fps
+    loop      = asyncio.get_running_loop()
+    is_debug  = getattr(provider, '_debug', False)
     print(f"[Loop] Streaming at {fps} fps …")
     while True:
         t0 = time.monotonic()
@@ -586,7 +630,14 @@ async def kinect_loop(provider, detector, fps=20):
         joints  = await loop.run_in_executor(None, provider.get_frame)
         gesture = detector.detect(joints)
         if gesture:
-            await broadcast(gesture)
+            msg = dict(gesture)
+            if is_debug:
+                # Attach camera frame (base64 JPEG 320×240) and 2-D landmarks
+                if getattr(provider, '_dbg_frame', None):
+                    msg['frame_b64'] = provider._dbg_frame
+                if getattr(provider, '_dbg_j2d', None):
+                    msg['joints_2d'] = provider._dbg_j2d
+            await broadcast(msg)
         elapsed = time.monotonic() - t0
         await asyncio.sleep(max(0, interval - elapsed))
 
@@ -607,6 +658,7 @@ async def main(args):
             tilt_degrees=args.tilt,
             mirror=args.mirror,
         )
+        provider._debug = args.debug
 
     detector = GestureDetector()
 
@@ -636,6 +688,8 @@ if __name__ == "__main__":
                         help="Use full accuracy model (slower, default is lite)")
     parser.add_argument("--mirror", action="store_true",
                         help="Flip image horizontally (try if L/R gestures swapped)")
+    parser.add_argument("--debug",  action="store_true",
+                        help="Stream camera frames + 2-D joints to debug.html")
     parser.add_argument("--tilt",   type=int, default=0, metavar="DEG",
                         help="Motor tilt degrees: +20=up, -10=down (range -27..27)")
     parser.add_argument("--port",   type=int, default=8765,

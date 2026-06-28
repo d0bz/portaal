@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Portaal — Kinect Debug View</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap');
+
+  :root {
+    --bg:        #0a0a0f;
+    --bg2:       #11111a;
+    --bg3:       #1a1a28;
+    --border:    #2a2a40;
+    --accent:    #7c3aed;
+    --green:     #22d3a5;
+    --amber:     #f59e0b;
+    --red:       #ef4444;
+    --dim:       #555577;
+    --text:      #e2e8f0;
+    --text-dim:  #8892a4;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  /* ── Top bar ── */
+  #topbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 18px;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  #topbar .logo {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  #topbar .sep { color: var(--border); margin: 0 4px; }
+  .pill {
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+    letter-spacing: 1px;
+  }
+  #ws-status   { background: #1e2030; color: var(--dim); }
+  #ws-status.connected   { background: rgba(34,211,165,.15); color: var(--green); }
+  #ws-status.error       { background: rgba(239,68,68,.15);  color: var(--red); }
+
+  .meta { font-size: 11px; color: var(--text-dim); margin-left: auto; }
+  .meta span { color: var(--text); }
+
+  /* ── Main layout ── */
+  #main {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    flex: 1;
+    overflow: hidden;
+    gap: 0;
+  }
+
+  /* ── Camera panel ── */
+  #cam-panel {
+    display: flex;
+    flex-direction: column;
+    background: #000;
+    position: relative;
+    overflow: hidden;
+  }
+  #cam-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #cam-canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    image-rendering: pixelated;
+  }
+  #no-frame {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  #no-frame .icon { font-size: 36px; opacity: .4; }
+  #cam-label {
+    position: absolute;
+    top: 12px; left: 12px;
+    font-size: 10px;
+    color: var(--text-dim);
+    background: rgba(0,0,0,.7);
+    padding: 4px 8px;
+    border-radius: 4px;
+    letter-spacing: 1px;
+  }
+
+  /* ── Right panel ── */
+  #right-panel {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg2);
+    border-left: 1px solid var(--border);
+    overflow-y: auto;
+    gap: 0;
+  }
+
+  .section {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px;
+  }
+  .section-title {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: var(--dim);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  /* Gesture state */
+  .gesture-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .gstate {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    background: var(--bg3);
+    border-radius: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+  }
+  .gstate-label { font-size: 9px; color: var(--text-dim); letter-spacing: 1px; }
+  .gstate-val   { font-size: 14px; font-weight: 700; color: var(--text); }
+  .gstate-val.on  { color: var(--green); }
+  .gstate-val.off { color: var(--dim); }
+  .gstate-val.num { color: var(--accent); }
+
+  /* Confidence bars */
+  .joint-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .joint-name {
+    font-size: 10px;
+    color: var(--text-dim);
+    width: 90px;
+    flex-shrink: 0;
+    letter-spacing: .5px;
+  }
+  .bar-track {
+    flex: 1;
+    height: 6px;
+    background: var(--bg3);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width .15s ease, background .15s ease;
+  }
+  .conf-val {
+    font-size: 10px;
+    width: 34px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  /* 3-D joint table */
+  .joint-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10px;
+  }
+  .joint-table th {
+    text-align: left;
+    color: var(--dim);
+    font-weight: 600;
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .joint-table td {
+    padding: 2px 6px;
+    color: var(--text-dim);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .joint-table tr:hover td { background: var(--bg3); color: var(--text); }
+  .joint-table td.x { color: #60a5fa; }
+  .joint-table td.y { color: #34d399; }
+  .joint-table td.c { }
+
+  /* Bottom status bar */
+  #statusbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 7px 18px;
+    background: var(--bg2);
+    border-top: 1px solid var(--border);
+    font-size: 10px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+  #statusbar span { color: var(--text); }
+
+  /* Pulse animation for active gestures */
+  @keyframes glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(34,211,165,0); }
+    50%       { box-shadow: 0 0 8px 2px rgba(34,211,165,.4); }
+  }
+  .gstate.active { animation: glow 1s infinite; border-color: var(--green); }
+</style>
+</head>
+<body>
+
+<!-- Top bar -->
+<div id="topbar">
+  <div class="logo">⬡ Portaal</div>
+  <div class="sep">/</div>
+  <div class="pill" id="ws-status">OFFLINE</div>
+  <div class="sep">/</div>
+  <div class="pill" id="mode-pill" style="background:rgba(124,58,237,.15);color:var(--accent)">DEBUG</div>
+  <div class="meta">
+    frame <span id="frame-ctr">—</span> &nbsp;|&nbsp;
+    fps <span id="fps-display">—</span> &nbsp;|&nbsp;
+    cam <span id="cam-mode">—</span>
+  </div>
+</div>
+
+<!-- Main -->
+<div id="main">
+
+  <!-- Camera + skeleton overlay -->
+  <div id="cam-panel">
+    <div id="cam-wrap">
+      <div id="no-frame">
+        <div class="icon">📷</div>
+        <div>Waiting for camera frame…</div>
+        <div style="font-size:11px;margin-top:4px">Start server with <b style="color:var(--accent)">--debug</b> flag</div>
+      </div>
+      <canvas id="cam-canvas"></canvas>
+      <div id="cam-label">IR · 320×240 · JPEG 70%</div>
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div id="right-panel">
+
+    <!-- Gesture state -->
+    <div class="section">
+      <div class="section-title">Gesture State</div>
+      <div class="gesture-grid">
+        <div class="gstate" id="gs-tracked">
+          <div class="gstate-label">TRACKED</div>
+          <div class="gstate-val off" id="gv-tracked">NO</div>
+        </div>
+        <div class="gstate" id="gs-mode">
+          <div class="gstate-label">MODE CHANGE</div>
+          <div class="gstate-val off" id="gv-mode">—</div>
+        </div>
+        <div class="gstate" id="gs-lh">
+          <div class="gstate-label">LEFT HAND ↑</div>
+          <div class="gstate-val off" id="gv-lh">NO</div>
+        </div>
+        <div class="gstate" id="gs-rh">
+          <div class="gstate-label">RIGHT HAND ↑</div>
+          <div class="gstate-val off" id="gv-rh">NO</div>
+        </div>
+        <div class="gstate" id="gs-both">
+          <div class="gstate-label">BOTH HANDS ↑</div>
+          <div class="gstate-val off" id="gv-both">NO</div>
+        </div>
+        <div class="gstate">
+          <div class="gstate-label">SPEED RATIO</div>
+          <div class="gstate-val num" id="gv-speed">—</div>
+        </div>
+        <div class="gstate" style="grid-column:span 2">
+          <div class="gstate-label">ZOOM RATIO</div>
+          <div class="gstate-val num" id="gv-zoom">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confidence bars -->
+    <div class="section">
+      <div class="section-title">Joint Confidence</div>
+      <div id="conf-bars"></div>
+    </div>
+
+    <!-- 3-D coordinates table -->
+    <div class="section">
+      <div class="section-title">World Coordinates (metres)</div>
+      <table class="joint-table">
+        <thead>
+          <tr>
+            <th>Joint</th>
+            <th>X</th>
+            <th>Y</th>
+            <th>Conf</th>
+          </tr>
+        </thead>
+        <tbody id="joint-table-body"></tbody>
+      </table>
+    </div>
+
+  </div><!-- /right-panel -->
+</div><!-- /main -->
+
+<!-- Bottom status bar -->
+<div id="statusbar">
+  ws://localhost:8765 &nbsp;|&nbsp;
+  msg <span id="msg-ctr">0</span> &nbsp;|&nbsp;
+  last frame <span id="last-frame-age">—</span>ms ago &nbsp;|&nbsp;
+  <span id="no-debug-warn" style="color:var(--amber);display:none">⚠ No frame_b64 — restart server with --debug</span>
+</div>
+
+<script>
+// ── Config ─────────────────────────────────────────────
+const WS_URL = 'ws://localhost:8765';
+
+// Joints shown in confidence bars (ordered)
+const CONF_JOINTS = [
+  'HEAD', 'LEFT_SHOULDER', 'RIGHT_SHOULDER',
+  'LEFT_ELBOW', 'RIGHT_ELBOW',
+  'LEFT_HAND', 'RIGHT_HAND',
+  'LEFT_HIP', 'RIGHT_HIP',
+  'LEFT_KNEE', 'RIGHT_KNEE',
+  'LEFT_FOOT', 'RIGHT_FOOT',
+];
+
+// Bone connections for skeleton overlay
+const BONES = [
+  ['HEAD',          'NECK'],
+  ['NECK',          'LEFT_SHOULDER'],
+  ['NECK',          'RIGHT_SHOULDER'],
+  ['LEFT_SHOULDER', 'LEFT_ELBOW'],
+  ['LEFT_ELBOW',    'LEFT_HAND'],
+  ['RIGHT_SHOULDER','RIGHT_ELBOW'],
+  ['RIGHT_ELBOW',   'RIGHT_HAND'],
+  ['LEFT_SHOULDER', 'LEFT_HIP'],
+  ['RIGHT_SHOULDER','RIGHT_HIP'],
+  ['LEFT_HIP',      'RIGHT_HIP'],
+  ['LEFT_HIP',      'LEFT_KNEE'],
+  ['LEFT_KNEE',     'LEFT_FOOT'],
+  ['RIGHT_HIP',     'RIGHT_KNEE'],
+  ['RIGHT_KNEE',    'RIGHT_FOOT'],
+];
+
+// ── State ───────────────────────────────────────────────
+let ws, frameCount = 0, msgCount = 0;
+let lastFrameTime = 0, fpsSmoothed = 0;
+let hasSeenFrame = false;
+
+// ── Build confidence bar rows ────────────────────────────
+const barsEl = document.getElementById('conf-bars');
+CONF_JOINTS.forEach(name => {
+  const row = document.createElement('div');
+  row.className = 'joint-row';
+  row.innerHTML = `
+    <div class="joint-name">${name.replace('_', ' ')}</div>
+    <div class="bar-track"><div class="bar-fill" id="bar-${name}" style="width:0%;background:var(--dim)"></div></div>
+    <div class="conf-val" id="cv-${name}" style="color:var(--dim)">—</div>
+  `;
+  barsEl.appendChild(row);
+});
+
+// ── Canvas & image ───────────────────────────────────────
+const canvas = document.getElementById('cam-canvas');
+const ctx    = canvas.getContext('2d');
+const img    = new Image();
+let joints2d = {};
+let showSkel = true;
+
+img.onload = () => {
+  canvas.width  = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  ctx.drawImage(img, 0, 0);
+  if (showSkel) drawSkeleton();
+};
+
+function confColor(c) {
+  if (c >= 0.65) return '#22d3a5';   // green
+  if (c >= 0.35) return '#f59e0b';   // amber
+  return '#ef4444';                   // red
+}
+
+function drawSkeleton() {
+  const W = canvas.width, H = canvas.height;
+
+  // Draw bones
+  ctx.lineWidth = 2;
+  BONES.forEach(([a, b]) => {
+    if (!joints2d[a] || !joints2d[b]) return;
+    const ax = joints2d[a].x * W, ay = joints2d[a].y * H;
+    const bx = joints2d[b].x * W, by = joints2d[b].y * H;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.strokeStyle = 'rgba(124,58,237,0.7)';
+    ctx.stroke();
+  });
+
+  // Draw joints
+  Object.entries(joints2d).forEach(([name, pos]) => {
+    const x = pos.x * W, y = pos.y * H;
+    const conf = pos.c ?? 1;
+    const col  = confColor(conf);
+
+    // outer glow ring
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.strokeStyle = col + '55';
+    ctx.lineWidth   = 3;
+    ctx.stroke();
+
+    // filled dot
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+  });
+}
+
+// ── WebSocket ────────────────────────────────────────────
+function connect() {
+  const st = document.getElementById('ws-status');
+  st.textContent = 'CONNECTING…';
+  st.className   = 'pill';
+
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    st.textContent = 'LIVE';
+    st.className   = 'pill connected';
+  };
+
+  ws.onclose = () => {
+    st.textContent = 'OFFLINE';
+    st.className   = 'pill error';
+    setTimeout(connect, 2000);
+  };
+
+  ws.onerror = () => {
+    st.textContent = 'ERROR';
+    st.className   = 'pill error';
+  };
+
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    msgCount++;
+    document.getElementById('msg-ctr').textContent = msgCount;
+
+    // ── FPS ──
+    const now = performance.now();
+    if (lastFrameTime) {
+      const dt = (now - lastFrameTime) / 1000;
+      fpsSmoothed = fpsSmoothed * 0.85 + (1 / dt) * 0.15;
+      document.getElementById('fps-display').textContent = fpsSmoothed.toFixed(1);
+    }
+    lastFrameTime = now;
+
+    // ── Camera frame ──
+    if (msg.frame_b64) {
+      hasSeenFrame = true;
+      document.getElementById('no-frame').style.display = 'none';
+      document.getElementById('cam-canvas').style.display = 'block';
+      frameCount++;
+      document.getElementById('frame-ctr').textContent = frameCount;
+      document.getElementById('last-frame-age').textContent = '0';
+
+      // If 2d joints came with this frame, stash them before img.onload fires
+      joints2d = msg.joints_2d || {};
+      img.src = 'data:image/jpeg;base64,' + msg.frame_b64;
+    } else if (!hasSeenFrame) {
+      document.getElementById('no-debug-warn').style.display = 'inline';
+    }
+
+    // Update 2d joints even if no frame (skeleton overlay persists from last frame)
+    if (msg.joints_2d) joints2d = msg.joints_2d;
+
+    // ── Gesture state ──
+    const tracked = msg.tracked;
+    setGState('tracked', tracked, tracked ? 'YES' : 'NO');
+    setGState('lh',      msg.left_raised,  msg.left_raised  ? 'YES' : 'NO');
+    setGState('rh',      msg.right_raised, msg.right_raised ? 'YES' : 'NO');
+    setGState('both',    msg.both_raised,  msg.both_raised  ? 'YES' : 'NO');
+    setGState('mode',    msg.mode_change,  msg.mode_change  ? '🔔 FIRED' : '—');
+    document.getElementById('gv-speed').textContent = msg.speed_ratio != null ? msg.speed_ratio.toFixed(3) : '—';
+    document.getElementById('gv-zoom').textContent  = msg.zoom_ratio  != null ? msg.zoom_ratio.toFixed(3)  : '—';
+
+    // ── Joint confidence bars ──
+    const joints3d = msg.joints || {};
+    CONF_JOINTS.forEach(name => {
+      const j    = joints3d[name];
+      const conf = j ? (j.c ?? 1) : 0;
+      const pct  = (conf * 100).toFixed(0) + '%';
+      const col  = confColor(conf);
+      const bar  = document.getElementById('bar-' + name);
+      const cv   = document.getElementById('cv-'  + name);
+      if (bar) { bar.style.width = pct; bar.style.background = col; }
+      if (cv)  { cv.textContent = conf.toFixed(2); cv.style.color = col; }
+    });
+
+    // ── 3-D coordinate table ──
+    const tbody = document.getElementById('joint-table-body');
+    tbody.innerHTML = '';
+    Object.entries(joints3d).forEach(([name, j]) => {
+      const conf = j.c ?? 1;
+      const row  = document.createElement('tr');
+      row.innerHTML = `
+        <td style="color:${confColor(conf)}">${name.replace('_',' ')}</td>
+        <td class="x">${j.x != null ? j.x.toFixed(3) : '—'}</td>
+        <td class="y">${j.y != null ? j.y.toFixed(3) : '—'}</td>
+        <td class="c" style="color:${confColor(conf)}">${conf.toFixed(2)}</td>
+      `;
+      tbody.appendChild(row);
+    });
+
+    // Update frame-age counter
+    document.getElementById('last-frame-age').textContent = '0';
+  };
+}
+
+function setGState(key, active, label) {
+  const el  = document.getElementById('gs-'  + key);
+  const val = document.getElementById('gv-' + key);
+  if (!el || !val) return;
+  val.textContent = label;
+  val.className   = 'gstate-val ' + (active ? 'on' : 'off');
+  el.classList.toggle('active', !!active);
+}
+
+// ── Frame-age ticker ────────────────────────────────────
+setInterval(() => {
+  if (!lastFrameTime) return;
+  const age = Math.round(performance.now() - lastFrameTime);
+  document.getElementById('last-frame-age').textContent = age;
+}, 100);
+
+// ── Mode detection from URL hash ───────────────────────
+document.getElementById('cam-mode').textContent =
+  new URLSearchParams(location.search).get('mode') || 'ir';
+
+// ── Start ───────────────────────────────────────────────
+connect();
+</script>
+</body>
+</html>
