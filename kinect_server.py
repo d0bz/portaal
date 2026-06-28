@@ -481,6 +481,7 @@ class KinectProvider(SkeletonProvider):
             "clahe_enabled":       self._clahe_enabled,
             "clahe_clip":          self._clahe_clip,
             "clahe_tile":          self._clahe_tile,
+            "tilt":                self._tilt,
         }
 
     def apply_config(self, params):
@@ -524,6 +525,13 @@ class KinectProvider(SkeletonProvider):
             self._clahe = cv2.createCLAHE(
                 clipLimit=self._clahe_clip,
                 tileGridSize=(self._clahe_tile, self._clahe_tile))
+
+        if 'tilt' in params:
+            degrees = int(max(-27, min(27, params['tilt'])))
+            ok      = self._freenect.set_tilt(degrees)
+            self._tilt = degrees
+            status  = 'OK' if ok else 'failed (motor may not be supported)'
+            print(f"[Config] Tilt → {degrees:+d}° {status}")
 
         print(f"[Config] ✓ {list(params.keys())}")
 

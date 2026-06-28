@@ -192,6 +192,25 @@
   }
   #reset-btn:hover { border-color: var(--accent); color: var(--accent); }
 
+  /* Tilt buttons */
+  .tilt-btn {
+    width: 32px; height: 32px; flex-shrink: 0;
+    font-family: inherit; font-size: 16px; font-weight: 700; cursor: pointer;
+    background: var(--bg3); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; transition: .12s; line-height: 1;
+  }
+  .tilt-btn:hover  { border-color: var(--accent); color: var(--accent); }
+  .tilt-btn:active { background: rgba(124,58,237,.2); }
+
+  .tilt-preset {
+    flex: 1; padding: 4px 0; font-family: inherit; font-size: 9px; font-weight: 700;
+    cursor: pointer; background: var(--bg3); color: var(--text-dim);
+    border: 1px solid var(--border); border-radius: 4px; transition: .12s;
+    white-space: nowrap;
+  }
+  .tilt-preset:hover  { border-color: var(--accent); color: var(--accent); }
+  .tilt-preset.active { background: rgba(124,58,237,.2); border-color: var(--accent); color: var(--accent); }
+
   /* Status bar */
   #statusbar {
     display: flex; align-items: center; gap: 14px;
@@ -388,7 +407,35 @@
       </div>
     </div>
 
-    <button id="reset-btn">↺ Reset to Defaults</button>
+    <!-- Motor Tilt -->
+    <div class="cfg-section">
+      <div class="cfg-section-title">⟳ Motor Tilt</div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <button class="tilt-btn" id="tilt-minus" title="Tilt down">−</button>
+        <div style="flex:1;text-align:center">
+          <div id="tilt-val-big" style="font-size:22px;font-weight:700;color:var(--accent);line-height:1">0°</div>
+          <div style="font-size:8px;color:var(--dim);margin-top:2px">range −27 … +27</div>
+        </div>
+        <button class="tilt-btn" id="tilt-plus" title="Tilt up">+</button>
+      </div>
+
+      <div class="cfg-row">
+        <label>Angle</label>
+        <input type="range" id="cfg-tilt" min="-27" max="27" step="1" value="0">
+        <span class="cfg-val" id="val-tilt">0°</span>
+      </div>
+
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button class="tilt-preset" data-deg="-20">−20°</button>
+        <button class="tilt-preset" data-deg="-10">−10°</button>
+        <button class="tilt-preset" data-deg="0" id="tilt-level">Level</button>
+        <button class="tilt-preset" data-deg="10">+10°</button>
+        <button class="tilt-preset" data-deg="20">+20°</button>
+        <button class="tilt-preset" data-deg="27">+27°</button>
+      </div>
+    </div>
+
 
     <!-- Config status -->
     <div class="cfg-section" style="border:none;padding-top:6px">
@@ -435,6 +482,7 @@ const DEFAULTS = {
   bg_fill: 100, dilate_ksize: 11, dilate_iter: 2, depth_mask_interval: 6,
   blur_enabled: true, blur_ksize: 7,
   clahe_enabled: true, clahe_clip: 3.0, clahe_tile: 8,
+  tilt: 0,
 };
 
 // ── State ──────────────────────────────────────────────
@@ -528,6 +576,48 @@ toggles.forEach(({ id, key }) => {
   });
 });
 
+// ── Tilt controls (send immediately — motor moves are intentional) ──
+function setTiltUI(deg) {
+  deg = Math.max(-27, Math.min(27, Math.round(deg)));
+  document.getElementById('cfg-tilt').value     = deg;
+  document.getElementById('val-tilt').textContent   = deg + '°';
+  document.getElementById('tilt-val-big').textContent = (deg >= 0 ? '+' : '') + deg + '°';
+  // highlight active preset
+  document.querySelectorAll('.tilt-preset').forEach(b => {
+    b.classList.toggle('active', parseInt(b.dataset.deg) === deg);
+  });
+}
+
+function sendTilt(deg) {
+  deg = Math.max(-27, Math.min(27, Math.round(deg)));
+  setTiltUI(deg);
+  sendConfig({ tilt: deg });
+}
+
+document.getElementById('cfg-tilt').addEventListener('input', e => {
+  const deg = parseInt(e.target.value);
+  document.getElementById('val-tilt').textContent     = deg + '°';
+  document.getElementById('tilt-val-big').textContent = (deg >= 0 ? '+' : '') + deg + '°';
+  document.querySelectorAll('.tilt-preset').forEach(b =>
+    b.classList.toggle('active', parseInt(b.dataset.deg) === deg));
+  // debounce slider slightly so dragging doesn't spam motor commands
+  clearTimeout(cfgDebounceTimer);
+  cfgDebounceTimer = setTimeout(() => sendConfig({ tilt: deg }), 150);
+});
+
+document.getElementById('tilt-plus').addEventListener('click', () => {
+  const cur = parseInt(document.getElementById('cfg-tilt').value);
+  sendTilt(cur + 1);
+});
+document.getElementById('tilt-minus').addEventListener('click', () => {
+  const cur = parseInt(document.getElementById('cfg-tilt').value);
+  sendTilt(cur - 1);
+});
+
+document.querySelectorAll('.tilt-preset').forEach(btn => {
+  btn.addEventListener('click', () => sendTilt(parseInt(btn.dataset.deg)));
+});
+
 // Reset button
 document.getElementById('reset-btn').addEventListener('click', () => {
   applyConfigToUI(DEFAULTS);
@@ -563,6 +653,8 @@ function applyConfigToUI(cfg) {
     const el = document.getElementById(id);
     if (el) el.checked = cfg[key];
   });
+  // Tilt
+  if (cfg.tilt !== undefined) setTiltUI(cfg.tilt);
 }
 
 let pendingParams = {};
