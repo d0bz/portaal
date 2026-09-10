@@ -1,0 +1,24 @@
+version: '3.8'
+
+services:
+  # Simulated mode (default - no Kinect required)
+  portaal:
+    build: .
+    image: portaal:latest
+    container_name: portaal-simulate
+    ports:
+      - "8765:8765"
+    command: ["--simulate"]
+    restart: unless-stopped
+
+  # Real Kinect hardware mode (uncomment when Kinect v1 is plugged in)
+  # portaal-hardware:
+  #   build: .
+  #   image: portaal:latest
+  #   container_name: portaal-kinect
+  #   privileged: true
+  #   network_mode: "host"
+  #   volumes:
+  #     - /dev/bus/usb:/dev/bus/usb
+  #   command: ["--ir"]
+  #   restart: unless-stopped

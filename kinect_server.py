@@ -90,7 +90,23 @@ def _load_freenect_sync():
     import ctypes, ctypes.util, numpy as np
 
     lib_name = ctypes.util.find_library("freenect_sync") or "libfreenect_sync.so"
-    lib = ctypes.CDLL(lib_name)
+    try:
+        lib = ctypes.CDLL(lib_name)
+    except OSError:
+        user_base = _os.path.expanduser("~/.local/lib/libfreenect.so.0.5")
+        user_sync = _os.path.expanduser("~/.local/lib/libfreenect_sync.so")
+        local_base = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib", "libfreenect.so.0.5")
+        local_sync = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib", "libfreenect_sync.so")
+        if _os.path.exists(local_sync):
+            if _os.path.exists(local_base):
+                ctypes.CDLL(local_base, mode=ctypes.RTLD_GLOBAL)
+            lib = ctypes.CDLL(local_sync)
+        elif _os.path.exists(user_sync):
+            if _os.path.exists(user_base):
+                ctypes.CDLL(user_base, mode=ctypes.RTLD_GLOBAL)
+            lib = ctypes.CDLL(user_sync)
+        else:
+            raise
 
     lib.freenect_sync_get_video.restype  = ctypes.c_int
     lib.freenect_sync_get_video.argtypes = [
@@ -203,19 +219,30 @@ class KinectProvider(SkeletonProvider):
 
         # ── MediaPipe model ──
         _dir = _os.path.dirname(_os.path.abspath(__file__))
+        _LITE_URL = ("https://storage.googleapis.com/mediapipe-models/"
+                     "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task")
+        _FULL_URL = ("https://storage.googleapis.com/mediapipe-models/"
+                     "pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task")
+
         if lite:
             model_path = _os.path.join(_dir, "pose_landmarker_lite.task")
-            if not _os.path.exists(model_path):
+            model_url = _LITE_URL
+            if not _os.path.exists(model_path) and _os.path.exists(_os.path.join(_dir, "pose_landmarker.task")):
                 model_path = _os.path.join(_dir, "pose_landmarker.task")
         else:
             model_path = _os.path.join(_dir, "pose_landmarker.task")
+            model_url = _FULL_URL
 
         if not _os.path.exists(model_path):
-            print("[ERROR] MediaPipe model file missing.")
-            print("        Run: curl -L 'https://storage.googleapis.com/mediapipe-models/"
-                  "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'"
-                  " -o pose_landmarker_lite.task")
-            sys.exit(1)
+            print(f"[Kinect] Model missing ({_os.path.basename(model_path)}). Downloading automatically...")
+            try:
+                import urllib.request
+                urllib.request.urlretrieve(model_url, model_path)
+                print(f"[Kinect] ✓ Downloaded {_os.path.basename(model_path)}")
+            except Exception as e:
+                print(f"[ERROR] Failed to auto-download MediaPipe model: {e}")
+                print(f"        Please run: curl -L '{model_url}' -o '{model_path}'")
+                sys.exit(1)
 
         print(f"[Kinect] Using model: {_os.path.basename(model_path)}")
 

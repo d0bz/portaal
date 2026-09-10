@@ -11,17 +11,46 @@ Everything runs in a single browser tab — no build step, no install beyond Pyt
 
 | File | Purpose |
 |---|---|
+| `start.sh` | 🚀 All-in-one launcher (auto-downloads model, starts server & opens browser) |
 | `mandala.html` | Full application — open in any modern browser |
 | `kinect_server.py` | Python WebSocket bridge (Kinect ↔ browser) |
 | `requirements.txt` | Python dependencies |
+| `Dockerfile` | Containerized setup |
 | `README.md` | This file |
 
 ---
 
-## ⚡ Quick Start — no Kinect needed
+## ⚡ Quickest Start (Recommended)
+
+Just run the all-in-one launcher:
 
 ```bash
-pip install "websockets>=11"
+./start.sh
+```
+
+It will automatically:
+1. Verify Python dependencies (`requirements.txt`).
+2. Download the MediaPipe pose model if missing.
+3. Detect if an Xbox Kinect v1 is plugged in via USB (falls back to simulation if not).
+4. Launch the WebSocket server and open `mandala.html` in your browser.
+
+---
+
+## 🐳 Docker Quick Start
+
+```bash
+# Run simulation mode
+docker compose up
+# Or with docker directly:
+docker run -p 8765:8765 portaal
+```
+
+---
+
+## ⚡ Manual Quick Start — no Kinect needed
+
+```bash
+pip install -r requirements.txt
 python3 kinect_server.py --simulate
 ```
 
